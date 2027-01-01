@@ -1,0 +1,67 @@
+#!/bin/bash
+# Junta relatórios do sistema em ~/exame para procurar defeitos. Não altera nada além dessa pasta.
+set -u
+[ "$(id -u)" != 0 ] || { echo "Rode sem sudo; a senha será pedida quando precisar." >&2; exit 1; }
+D="$HOME/exame"; mkdir -p "$D"; cd "$D" || exit 1
+echo "Alguns dados só o administrador lê. Digite sua senha se for pedida."
+sudo -v || exit 1
+r() { local f="$1"; shift; { echo "\$ $*"; "$@" 2>&1; echo; } >> "$f"; }
+rm -f ./*.txt
+r 1-sistema.txt cat /etc/os-release
+r 1-sistema.txt uname -a
+r 1-sistema.txt free -h
+r 1-sistema.txt lsblk -o NAME,SIZE,FSTYPE,LABEL,MOUNTPOINTS
+r 1-sistema.txt /usr/sbin/swapon --show
+r 1-sistema.txt findmnt -t btrfs,ext4,vfat
+r 1-sistema.txt cat /proc/cmdline
+r 1-sistema.txt mokutil --sb-state
+r 1-sistema.txt lspci -nnk
+r 2-servicos.txt systemctl --failed --no-pager
+r 2-servicos.txt systemctl --user --failed --no-pager
+r 2-servicos.txt systemd-analyze
+r 2-servicos.txt systemd-analyze blame --no-pager
+r 3-avisos.txt sudo journalctl -b -p warning --no-pager -o short-monotonic
+r 3-avisos.txt journalctl --user -b -p warning --no-pager
+r 3-avisos.txt sudo dmesg --level=err,warn
+r 4-pacotes.txt sudo apt-get update
+r 4-pacotes.txt sudo apt-get check
+r 4-pacotes.txt dpkg --audit
+r 4-pacotes.txt apt list --upgradable
+r 4-pacotes.txt grep -rv '^#' /etc/apt/sources.list /etc/apt/sources.list.d
+r 4-pacotes.txt flatpak remotes -d
+r 4-pacotes.txt flatpak list
+r 5-restauracao.txt sudo btrfs subvolume list /
+r 5-restauracao.txt sudo timeshift --list --scripted
+r 5-restauracao.txt sudo cat /etc/timeshift/timeshift.json
+r 5-restauracao.txt systemctl status grub-btrfsd --no-pager
+r 5-restauracao.txt cat /etc/fstab
+r 6-rede.txt nmcli device
+r 6-rede.txt sudo firewall-cmd --list-all
+r 7-idioma.txt localectl
+r 7-idioma.txt timedatectl
+r 7-idioma.txt locale
+r 7-idioma.txt cat /etc/default/keyboard
+r 8-plasma.txt cat "$HOME/.config/kdeglobals"
+r 8-plasma.txt ls -la "$HOME/.local/share/wallpapers" "$HOME/.local/share/plasma"
+r 8-plasma.txt kreadconfig6 --file kdeglobals --group KDE --key LookAndFeelPackage
+r 9-restos-instalador.txt ls -la /etc/calamares /usr/share/distro /usr/lib/distro /run/live
+r 9-restos-instalador.txt dpkg -l calamares live-boot live-config
+spectacle -b -n -f -o "$D/tela.png" 2>/dev/null
+cat > PEDIDO.md <<'P'
+# Exame do @NOME@
+
+Este computador roda o @NOME@, uma distro baseada em Debian 13 com Plasma 6 (Wayland), Btrfs, instalador
+Calamares, Timeshift, grub-btrfs, Flatpak/Flathub, firewalld e zram, gerada com live-build.
+
+1. Leia os arquivos .txt e a imagem tela.png desta pasta.
+2. Examine o sistema SEM ALTERAR NADA: não instale, remova nem edite nada fora desta pasta.
+3. Procure serviços com falha, erros do boot, drivers e firmware ausentes, lentidão ao ligar, repositórios,
+   Flathub, firewall, zram, pontos de restauração, teclado e idioma, restos do instalador e telas em inglês.
+4. Os arquivos próprios da distro estão em /usr/bin/distro-*, /usr/lib/distro, /usr/share/distro,
+   /etc/xdg e /usr/share/plasma/look-and-feel/distro.*. Revise-os também.
+5. Escreva relatorio.md com os problemas por gravidade. Para cada um: evidência (linha do registro),
+   causa provável e a correção sugerida no projeto que gera a ISO (não só nesta máquina).
+   Separe defeitos reais de avisos comuns do Linux e diga o que não deu para verificar.
+P
+echo; echo "Pronto. Os relatórios estão em $D"
+echo "Próximo passo:  cd ~/exame && claude \"Leia PEDIDO.md e siga as instruções\""

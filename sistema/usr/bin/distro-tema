@@ -1,0 +1,19 @@
+#!/bin/sh
+# Aplica um tema:  distro-tema arara|litoral|chapada|amazonia|cruzeiro|calcadao claro|escuro
+fundo=$(ls "/usr/share/wallpapers/distro-$1-$2/contents/images/"3840x2160.* 2>/dev/null | head -1)
+if [ $# -ne 2 ] || [ ! -f "$fundo" ]; then
+    echo "uso: distro-tema TEMA claro|escuro" >&2
+    echo "temas: $(grep -v '^#' /usr/share/distro/temas.conf | cut -d'|' -f1 | tr '\n' ' ')" >&2
+    exit 2
+fi
+plasma-apply-lookandfeel -a "distro.$1.$2"
+plasma-apply-colorscheme "Distro-$1-$2"   # atualiza na hora as janelas já abertas
+plasma-apply-wallpaperimage "$fundo"
+# Na primeira troca a barra pode guardar as cores antigas; alternar o estilo do Plasma a redesenha.
+outro=breeze-dark; [ "$2" = claro ] || outro=breeze-light
+if [ -d "/usr/share/plasma/desktoptheme/$outro" ]; then
+    sleep 1
+    plasma-apply-desktoptheme "$outro" >/dev/null 2>&1
+    plasma-apply-desktoptheme default >/dev/null 2>&1
+fi
+exit 0

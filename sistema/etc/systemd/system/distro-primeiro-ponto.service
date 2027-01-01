@@ -1,0 +1,9 @@
+[Unit]
+Description=Ponto de restauração inicial
+ConditionPathExists=/etc/timeshift/timeshift.json
+ConditionPathExists=!/var/lib/distro/primeiro-ponto
+
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/usr/lib/distro/primeiro-ponto

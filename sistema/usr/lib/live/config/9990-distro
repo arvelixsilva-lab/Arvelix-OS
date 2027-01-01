@@ -1,0 +1,4 @@
+#!/bin/sh
+# Só no pendrive: a tela não bloqueia e o computador não dorme durante a instalação.
+printf '\n[Daemon]\nAutolock=false\nLockOnResume=false\n' >> /etc/xdg/kscreenlockerrc
+printf '[AC][SuspendAndShutdown]\nAutoSuspendAction=0\n\n[Battery][SuspendAndShutdown]\nAutoSuspendAction=0\n\n[AC][Display]\nTurnOffDisplayWhenIdle=false\n' > /etc/xdg/powerdevilrc

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Bem-vindo
+Exec=distro-bem-vindo --primeira-vez
+Icon=distro-logo
+OnlyShowIn=KDE;
+X-KDE-autostart-phase=2

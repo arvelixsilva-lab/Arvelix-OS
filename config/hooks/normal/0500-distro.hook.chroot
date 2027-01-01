@@ -1,0 +1,102 @@
+#!/bin/sh
+# Roda dentro do sistema, depois dos pacotes e dos arquivos copiados.
+set -e
+export DEBIAN_FRONTEND=noninteractive
+
+echo "[distro] idioma, teclado e fuso"
+sed -i 's/^# *pt_BR.UTF-8/pt_BR.UTF-8/; s/^# *en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen
+locale-gen
+update-locale LANG=pt_BR.UTF-8
+sed -i 's/^XKBLAYOUT=.*/XKBLAYOUT="br"/; s/^XKBMODEL=.*/XKBMODEL="abnt2"/' /etc/default/keyboard
+ln -sf /usr/share/zoneinfo/America/Sao_Paulo /etc/localtime
+echo America/Sao_Paulo > /etc/timezone
+
+echo "[distro] identidade"
+# O desvio impede que uma atualização do base-files traga o nome Debian de volta.
+cp /usr/lib/os-release /usr/lib/os-release.debian
+dpkg-divert --local --no-rename --divert /usr/lib/os-release.debian --add /usr/lib/os-release
+install -m644 /usr/share/distro/os-release /usr/lib/os-release
+. /usr/lib/os-release
+printf '%s \\n \\l\n\n' "$PRETTY_NAME" > /etc/issue
+
+echo "[distro] tela de inicialização"
+P=/usr/share/plymouth/themes
+rm -rf $P/distro; cp -r $P/spinner $P/distro
+mv $P/distro/spinner.plymouth $P/distro/distro.plymouth
+sed -i "s|^Name=.*|Name=$NAME|; s|themes/spinner|themes/distro|g" $P/distro/distro.plymouth
+cp /usr/share/distro/logo-inicio.png $P/distro/watermark.png
+sed -i 's/^WatermarkVerticalAlignment=.*/WatermarkVerticalAlignment=.38/' $P/distro/distro.plymouth
+plymouth-set-default-theme distro
+update-initramfs -u -k all
+
+echo "[distro] cores das janelas"
+# Parte das cores Breeze do próprio Plasma e troca só o azul de destaque de cada tema.
+C=/usr/share/color-schemes
+padrao=$(cat /usr/share/distro/identidade)
+cores() { # id modo título cor base
+    sed "s/61,174,233/$4/g; s/^ColorScheme=.*/ColorScheme=Distro-$1-$2/; /^Name\[/d; s/^Name=.*/Name=$3/" "$C/$5.colors" > "$C/Distro-$1-$2.colors"
+}
+grep -v '^#' /usr/share/distro/temas.conf | while IFS='|' read -r id nome _ claro escuro; do
+    cores "$id" claro "$nome claro" "$claro" BreezeLight
+    cores "$id" escuro "$nome escuro" "$escuro" BreezeDark
+done
+# Cores do tema padrão valendo desde a primeira sessão, antes de o usuário trocar de tema.
+{ echo; echo "[General]"; echo "ColorScheme=Distro-$padrao-claro"; echo
+  awk '/^\[/ { ok = /^\[(Colors:|ColorEffects:|WM\])/ } ok' "$C/Distro-$padrao-claro.colors"; } >> /etc/xdg/kdeglobals
+
+echo "[distro] tela de login"
+fundo=$(ls /usr/share/wallpapers/distro-$padrao-escuro/contents/images/3840x2160.* | head -1)
+printf '[General]\ntype=image\nbackground=%s\n' "$fundo" > /usr/share/sddm/themes/breeze/theme.conf.user
+
+echo "[distro] loja"
+mkdir -p /etc/flatpak/remotes.d
+curl -fsSL --retry 5 https://dl.flathub.org/repo/flathub.flatpakrepo -o /etc/flatpak/remotes.d/flathub.flatpakrepo
+
+echo "[distro] GRUB para BIOS antiga, usado pelo instalador sem internet"
+mkdir -p /usr/share/distro/pacotes
+( cd /usr/share/distro/pacotes && apt-get -o APT::Sandbox::User=root download grub-pc )
+
+echo "[distro] e-mail padrão"
+# O nome do atalho do Thunderbird muda entre versões; usa o que veio no pacote.
+tb=$(dpkg -L thunderbird | grep '^/usr/share/applications/.*\.desktop$' | head -1)
+tb=${tb##*/}
+if [ -n "$tb" ] && [ "$tb" != thunderbird.desktop ]; then
+    sed -i "s/thunderbird\.desktop/$tb/g" /etc/xdg/mimeapps.list /etc/xdg/kicker-extra-favoritesrc
+fi
+
+echo "[distro] serviços e firewall"
+systemctl enable NetworkManager sddm cups bluetooth firewalld avahi-daemon systemd-timesyncd distro-primeiro-ponto.timer
+# Zona padrão sem SSH. O Samba só entra quando o usuário liga o compartilhamento no app.
+cat > /etc/firewalld/zones/public.xml <<'X'
+<?xml version="1.0" encoding="utf-8"?>
+<zone>
+  <short>Public</short>
+  <description>Redes em geral. Só entram as conexões escolhidas abaixo.</description>
+  <service name="dhcpv6-client"/>
+  <service name="mdns"/>
+  <service name="samba-client"/>
+  <service name="kdeconnect"/>
+  <forward/>
+</zone>
+X
+# Partes do Samba para servidor de domínio não fazem falta num computador comum.
+for p in samba-ad-dc libpam-winbind libnss-winbind winbind; do
+    dpkg -s "$p" >/dev/null 2>&1 || continue
+    if apt-get -s purge "$p" | grep -qE '^(Purg|Remv) (samba|kdenetwork-filesharing|plasma-desktop|dolphin) '; then
+        echo "[distro] $p é exigido por outro pacote; fica só desligado"
+    else
+        apt-get purge -y "$p"
+    fi
+done
+for s in smbd nmbd samba-ad-dc winbind; do systemctl disable "$s" 2>/dev/null || true; done
+# Unidade do KDE que estoura o próprio limite de tempo e aparece como falha.
+systemctl --global disable drkonqi-coredump-pickup.service 2>/dev/null || true
+echo "$NAME" > /etc/issue.net
+printf '\n%s\nAjuda e configurações: abra o app "Bem-vindo" no menu iniciar.\n\n' "$PRETTY_NAME" > /etc/motd
+
+# O ícone "Install Debian" dá lugar ao nosso.
+rm -f /etc/xdg/autostart/calamares-desktop-icon.desktop
+sed -i 's/^\[Desktop Entry\]/&\nNoDisplay=true/' /usr/share/applications/calamares-install-debian.desktop
+
+gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null || true
+update-desktop-database -q || true

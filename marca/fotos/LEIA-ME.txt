@@ -1,0 +1,17 @@
+FOTOS REAIS COMO PAPEL DE PAREDE
+
+1) Trocar o desenho de um tema por uma foto
+   Salve aqui com o nome TEMA-claro.jpg e, se tiver, TEMA-escuro.jpg
+   Temas: arara, litoral, chapada, amazonia, cruzeiro, calcadao
+   Exemplo: litoral-claro.jpg (dia) e litoral-escuro.jpg (noite)
+   Sem a versão escura, o sistema escurece a clara sozinho.
+
+2) Oferecer fotos avulsas nas configurações de papel de parede
+   Salve em extras/ (ex.: extras/lencois-maranhenses.jpg)
+
+Use fotos deitadas (16:9), de preferência com 3840x2160 ou mais. O recorte e o
+tamanho são ajustados na construção, e os dados ocultos (GPS, câmera) são apagados.
+
+DIREITOS: só use fotos suas ou com licença que permita redistribuir, como CC0,
+domínio público, CC BY e CC BY-SA. Anote autor, licença e link de cada uma em CREDITOS.txt;
+o arquivo vai junto no sistema, como essas licenças exigem.

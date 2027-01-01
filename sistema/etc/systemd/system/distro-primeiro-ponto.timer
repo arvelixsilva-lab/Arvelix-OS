@@ -1,0 +1,9 @@
+[Unit]
+Description=Agenda o ponto de restauração inicial
+ConditionPathExists=!/var/lib/distro/primeiro-ponto
+
+[Timer]
+OnBootSec=90s
+
+[Install]
+WantedBy=timers.target

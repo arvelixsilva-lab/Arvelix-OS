@@ -1,0 +1,14 @@
+# Internet e escritório
+firefox-esr firefox-esr-l10n-pt-br
+thunderbird thunderbird-l10n-pt-br
+libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-draw libreoffice-math
+libreoffice-l10n-pt-br libreoffice-help-pt-br libreoffice-qt6 libreoffice-kf6 hunspell-pt-br
+# Arquivos, imagens, vídeo
+dolphin dolphin-plugins kio-extras kio-admin ark 7zip unrar kdegraphics-thumbnailers ffmpegthumbs
+gwenview okular kate kcalc konsole kde-spectacle vlc kamera skanpage
+gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav libavcodec-extra
+# Impressoras, scanners, celular e rede local
+cups print-manager system-config-printer printer-driver-all ipp-usb sane-airscan avahi-daemon
+kdeconnect samba kdenetwork-filesharing smbclient cifs-utils
+# Ferramentas
+partitionmanager filelight

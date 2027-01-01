@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Copia sistema/ para a pasta de destino trocando @NOME@ etc. e instala a arte.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+. ./distro.conf
+D="${1:?uso: montar-arquivos.sh DESTINO}"
+[ ! -e "$D" ] || { echo "ERRO: $D já existe; use uma pasta nova." >&2; exit 1; }
+case "$IDENTIDADE" in
+    cruzeiro) COR_MARCA='#0b2450'; COR_REALCE='#2fd3c6' ;;
+    arara)    COR_MARCA='#0a3fa8'; COR_REALCE='#ffc61a' ;;
+    *) echo "ERRO: IDENTIDADE em distro.conf deve ser cruzeiro ou arara." >&2; exit 1 ;;
+esac
+mkdir -p "$D"; cp -a sistema/. "$D/"
+grep -rlIE '@(NOME|VERSAO|CODINOME|SITE|ID_SISTEMA|IDENTIDADE|COR_MARCA|COR_REALCE)@' "$D" | while read -r f; do
+    sed -i "s|@NOME@|$NOME|g; s|@VERSAO@|$VERSAO|g; s|@CODINOME@|$CODINOME|g; s|@SITE@|$SITE|g; s|@ID_SISTEMA@|$ID_SISTEMA|g; s|@IDENTIDADE@|$IDENTIDADE|g; s|@COR_MARCA@|$COR_MARCA|g; s|@COR_REALCE@|$COR_REALCE|g" "$f"
+done
+# foto ORIGEM DESTINO [escurecer]: recorta em 16:9, ajusta para 4K e apaga os metadados
+foto() {
+    local larg extra=()
+    larg=$(identify -format '%w' "$1[0]")
+    [ "$larg" -ge 1920 ] || echo "AVISO: $1 tem só $larg px de largura e pode ficar borrada." >&2
+    [ "${3:-}" != escurecer ] || extra=(-modulate 50,75 -fill '#0a1838' -colorize 25)
+    convert "$1[0]" -auto-orient -resize 3840x2160^ -gravity center -extent 3840x2160 "${extra[@]}" -strip -quality 90 "$2"
+}
+achar() { find marca/fotos -maxdepth 1 -type f -iregex "marca/fotos/$1\.\(jpe?g\|png\|webp\)" | head -1; }
+
+# Sem site próprio, as linhas de endereço (opcionais) ficam de fora
+case "$SITE" in *example.*) sed -i '/_URL=/d' "$D/usr/share/distro/os-release"; echo "AVISO: SITE em distro.conf ainda é de exemplo." >&2 ;; esac
+
+# Temas: um papel de parede, uma miniatura e um "tema global" do Plasma para cada modo
+install -Dm644 marca/temas.conf "$D/usr/share/distro/temas.conf"
+mkdir -p "$D/usr/share/distro/temas"
+while IFS='|' read -r id nome grupo _ _; do
+    case "$id" in ''|\#*) continue ;; esac
+    for modo in claro escuro; do
+        if [ $modo = claro ]; then icones=breeze; sf='#f3f6fb'; st='#3a4456'; else icones=breeze-dark; sf='#0b1220'; st='#d5dcec'; fi
+        W="$D/usr/share/wallpapers/distro-$id-$modo"
+        mkdir -p "$W/contents/images"
+        propria=$(achar "$id-$modo"); clara=$(achar "$id-claro"); I="$W/contents/images/3840x2160"
+        if [ -n "$propria" ]; then foto "$propria" "$I.jpg"; I="$I.jpg"
+        elif [ -n "$clara" ]; then foto "$clara" "$I.jpg" escurecer; I="$I.jpg"
+        else cp "marca/fundos/$id-$modo.png" "$I.png"; I="$I.png"; fi
+        printf '{"KPlugin":{"Id":"distro-%s-%s","Name":"%s %s","License":"CC-BY-SA-4.0"}}\n' "$id" $modo "$nome" $modo > "$W/metadata.json"
+        convert "$I" -resize 480x "$D/usr/share/distro/temas/$id-$modo.png"
+        L="$D/usr/share/plasma/look-and-feel/distro.$id.$modo"
+        mkdir -p "$L"; cp -r modelos/tema/. "$L/"
+        mkdir -p "$L/contents/previews"; cp "$D/usr/share/distro/temas/$id-$modo.png" "$L/contents/previews/preview.png"
+        sed -i "s|@TEMA@|$id|g; s|@MODO@|$modo|g; s|@TITULO@|$nome $modo|g; s|@GRUPO@|$grupo|g; s|@CORES@|Distro-$id-$modo|g; s|@ICONES@|$icones|g; s|@SPLASH_FUNDO@|$sf|g; s|@SPLASH_TEXTO@|$st|g; s|@NOME@|$NOME|g; s|@VERSAO@|$VERSAO|g" \
+            "$L/metadata.json" "$L/contents/defaults" "$L/contents/splash/Splash.qml"
+    done
+done < marca/temas.conf
+echo "$IDENTIDADE" > "$D/usr/share/distro/identidade"
+# Fotos avulsas
+find marca/fotos/extras -type f -iregex '.*\.\(jpe?g\|png\|webp\)' | sort | while read -r f; do
+    n=$(basename "${f%.*}"); W="$D/usr/share/wallpapers/distro-foto-$(echo "$n" | tr ' ' '-')"
+    mkdir -p "$W/contents/images"
+    foto "$f" "$W/contents/images/3840x2160.jpg"
+    printf '{"KPlugin":{"Id":"%s","Name":"%s"}}\n' "$(basename "$W")" "$(echo "$n" | tr '_-' '  ')" > "$W/metadata.json"
+done
+install -Dm644 marca/fotos/CREDITOS.txt "$D/usr/share/doc/distro/CREDITOS-FOTOS.txt"
+# Logotipo
+install -Dm644 marca/logos/$IDENTIDADE.svg "$D/usr/share/icons/hicolor/scalable/apps/distro-logo.svg"
+install -Dm644 marca/logos/$IDENTIDADE.png "$D/usr/share/pixmaps/distro-logo.png"
+install -Dm644 marca/logos/$IDENTIDADE.png "$D/etc/calamares/branding/distro/logo.png"
+convert marca/fundos/$IDENTIDADE-escuro.png -resize 1200x -gravity center -crop 1000x360+0+0 +repage \( marca/logos/$IDENTIDADE.png -resize 270x \) -gravity center -composite "$D/etc/calamares/branding/distro/capa.png"
+convert marca/logos/$IDENTIDADE.png -resize 120x "$D/usr/share/distro/logo-inicio.png"
+# Dono correto (o projeto pode estar na pasta do usuário)
+[ "$(id -u)" != 0 ] || chown -R root:root "$D"

@@ -1,0 +1,12 @@
+{
+    "KPackageStructure": "Plasma/LookAndFeel",
+    "KPlugin": {
+        "Authors": [{"Name": "@NOME@"}],
+        "Description": "@GRUPO@",
+        "Id": "distro.@TEMA@.@MODO@",
+        "License": "GPL-2.0-or-later",
+        "Name": "@TITULO@",
+        "Version": "@VERSAO@"
+    },
+    "X-Plasma-APIVersion": "2"
+}

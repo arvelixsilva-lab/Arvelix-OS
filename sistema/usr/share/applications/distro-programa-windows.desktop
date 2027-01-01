@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Programa do Windows
+Exec=distro-bem-vindo --windows %f
+Icon=application-x-ms-dos-executable
+NoDisplay=true
+MimeType=application/x-ms-dos-executable;application/x-msdownload;application/vnd.microsoft.portable-executable;application/x-msi;

@@ -1,0 +1,15 @@
+#!/bin/sh
+# Roda como administrador (pkexec), chamado pelo app de boas-vindas.
+set -e
+export DEBIAN_FRONTEND=noninteractive
+if mokutil --sb-state 2>/dev/null | grep -qi 'enabled'; then
+    echo "O Secure Boot está ligado e impediria o driver de carregar."
+    echo "Desligue o Secure Boot na BIOS/UEFI do computador e tente de novo."
+    exit 3
+fi
+apt-get update
+pacote=$(nvidia-detect 2>/dev/null | grep -oE 'nvidia-(tesla-[0-9]+-|legacy-[0-9a-z]+-)?driver' | head -1)
+[ -n "$pacote" ] || { echo "Esta placa não tem driver da NVIDIA disponível no Debian 13. O driver livre continua em uso."; exit 4; }
+echo "Instalando $pacote…"
+apt-get install -y linux-headers-amd64 "$pacote"
+echo "Pronto. Reinicie o computador para usar o driver novo."

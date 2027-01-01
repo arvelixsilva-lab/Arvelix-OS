@@ -1,0 +1,27 @@
+#!/bin/sh
+# Estilo da barra de tarefas:  distro-barra esquerda | centro | dock
+case "$1" in esquerda|centro|dock) ;; *) echo "uso: distro-barra esquerda|centro|dock" >&2; exit 2 ;; esac
+script="
+var modo = '$1';
+panels().forEach(function (p) {
+    if (!p.widgets('org.kde.plasma.kickoff').length) return;
+    p.location = 'bottom';
+    p.alignment = 'center';
+    p.lengthMode = modo == 'dock' ? 'fit' : 'fill';
+    p.floating = modo == 'dock';
+    p.height = 2 * Math.ceil(gridUnit * (modo == 'dock' ? 3.2 : 2.5) / 2);
+    p.widgets('org.kde.plasma.panelspacer').forEach(function (e) {
+        e.currentConfigGroup = ['General'];
+        e.writeConfig('expanding', modo == 'centro');
+        e.writeConfig('length', 0);
+        e.reloadConfig();
+    });
+    p.widgets('org.kde.plasma.icontasks').forEach(function (t) {
+        t.currentConfigGroup = ['General'];
+        t.writeConfig('fill', modo == 'esquerda');
+        t.reloadConfig();
+    });
+});"
+gdbus call --session --dest org.kde.plasmashell --object-path /PlasmaShell \
+    --method org.kde.PlasmaShell.evaluateScript "$script" >/dev/null || exit 1
+echo "$1" > "${XDG_CONFIG_HOME:-$HOME/.config}/distro-barra"

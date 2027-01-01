@@ -1,0 +1,4 @@
+#!/bin/sh
+# Ponto de restauração inicial. Também faz o Timeshift criar o agendamento semanal.
+timeshift --create --scripted --comments "Sistema recém-instalado" || exit 1
+mkdir -p /var/lib/distro && touch /var/lib/distro/primeiro-ponto

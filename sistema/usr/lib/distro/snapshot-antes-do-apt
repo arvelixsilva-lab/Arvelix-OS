@@ -1,0 +1,24 @@
+#!/bin/sh
+# Cria um ponto de restauração com o Timeshift. No máximo um a cada 6 horas;
+# guarda os 5 automáticos mais novos e não toca nos semanais (marca W). Nunca impede a instalação de pacotes.
+MARCA=/var/lib/distro/ultimo-snapshot
+COMENTARIO="Antes de mudar programas (automático)"
+GUARDAR=5
+REGISTRO=/var/log/distro-snapshot.log
+
+[ "$(id -u)" = 0 ] || exit 0
+[ -s /etc/timeshift/timeshift.json ] && command -v timeshift >/dev/null || exit 0
+[ "$(findmnt -no FSTYPE /)" = btrfs ] || exit 0
+[ -z "$(find "$MARCA" -mmin -360 2>/dev/null)" ] || exit 0
+
+echo "Criando ponto de restauração…"
+if ! timeout 120 timeshift --create --scripted --comments "$COMENTARIO" >"$REGISTRO" 2>&1; then
+    echo "Aviso: não consegui criar o ponto de restauração (veja $REGISTRO)." >&2
+    exit 0
+fi
+mkdir -p "${MARCA%/*}" && touch "$MARCA"
+
+LC_ALL=C timeout 60 timeshift --list --scripted 2>/dev/null | grep -E " O +$(printf %s "$COMENTARIO" | sed 's/[()]/\\&/g')" \
+    | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}' | sort -r | tail -n +$((GUARDAR + 1)) \
+    | while read -r velho; do timeout 120 timeshift --delete --scripted --snapshot "$velho" >/dev/null 2>&1 </dev/null; done
+exit 0

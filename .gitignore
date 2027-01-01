@@ -1,0 +1,17 @@
+/*.iso
+/*.sha256
+/*.contents
+/*.files
+/*.packages
+/build.log
+/.build/
+/cache/
+/chroot*
+/binary*
+/local/
+/config/includes.chroot/
+/config/binary
+/config/bootstrap
+/config/chroot
+/config/common
+/config/source

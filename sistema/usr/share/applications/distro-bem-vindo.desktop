@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Bem-vindo ao @NOME@
+Comment=Aparência, programas, drivers e segurança em um só lugar
+Exec=distro-bem-vindo
+Icon=distro-logo
+Categories=System;Settings;
+Keywords=ajuda;inicio;configurar;driver;nvidia;programas;
+StartupWMClass=distro-bem-vindo

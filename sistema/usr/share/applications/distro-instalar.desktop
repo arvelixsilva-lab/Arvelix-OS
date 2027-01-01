@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Instalar o @NOME@
+Comment=Instala o sistema neste computador
+Exec=calamares-install-debian
+Icon=distro-logo
+Categories=System;
+StartupWMClass=calamares

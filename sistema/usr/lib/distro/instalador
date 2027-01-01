@@ -1,0 +1,63 @@
+#!/bin/bash
+# Etapas próprias do instalador. Uso: instalador boot|final RAIZ_DO_NOVO_SISTEMA
+set -u
+R="${2:?falta a raiz}"
+[ -d "$R/etc" ] && [ "$(readlink -f "$R")" != / ] || { echo "raiz inválida: $R" >&2; exit 1; }
+no() { chroot "$R" "$@"; }
+
+case "$1" in
+boot)
+    # O sistema já traz o GRUB para UEFI. Em BIOS antiga troca pelo grub-pc que
+    # foi guardado na imagem, então a instalação não depende de internet.
+    if [ ! -d /sys/firmware/efi/efivars ]; then
+        DEBIAN_FRONTEND=noninteractive no sh -c 'apt-get install -y --allow-downgrades /usr/share/distro/pacotes/grub-pc_*.deb' || exit 1
+    fi
+    ;;
+final)
+    # Repositórios definitivos
+    rm -f "$R"/etc/apt/sources.list "$R"/etc/apt/sources.list.d/*
+    install -m644 "$R/usr/share/distro/debian.sources" "$R/etc/apt/sources.list.d/debian.sources"
+
+    # Pontos de restauração (só em Btrfs)
+    if [ "$(findmnt -no FSTYPE "$R")" = btrfs ]; then
+        uuid=$(findmnt -no UUID "$R")
+        mkdir -p "$R/etc/timeshift"
+        cat > "$R/etc/timeshift/timeshift.json" <<J
+{
+  "backup_device_uuid" : "$uuid",
+  "parent_device_uuid" : "",
+  "do_first_run" : "false",
+  "btrfs_mode" : "true",
+  "include_btrfs_home_for_backup" : "false",
+  "include_btrfs_home_for_restore" : "false",
+  "stop_cron_emails" : "true",
+  "schedule_monthly" : "false",
+  "schedule_weekly" : "true",
+  "schedule_daily" : "false",
+  "schedule_hourly" : "false",
+  "schedule_boot" : "false",
+  "count_monthly" : "2",
+  "count_weekly" : "3",
+  "count_daily" : "5",
+  "count_hourly" : "6",
+  "count_boot" : "5",
+  "date_format" : "%d/%m/%Y %H:%M",
+  "exclude" : [],
+  "exclude-apps" : []
+}
+J
+        no systemctl enable grub-btrfsd.service
+    fi
+
+    no update-grub
+
+    # Remove o que só serve no pendrive
+    rm -rf "$R/usr/share/distro/pacotes" "$R/etc/calamares" "$R/usr/share/applications/distro-instalar.desktop"
+    rm -f "$R/usr/lib/distro/instalador" "$R/usr/lib/live/config/9990-distro"
+    rmdir --ignore-fail-on-non-empty -p "$R/usr/lib/live/config" 2>/dev/null
+    for f in default/grub sddm.conf timeshift/timeshift.json X11/xorg.conf.d/00-keyboard.conf; do
+        [ ! -f "$R/etc/$f" ] || chmod 644 "$R/etc/$f"
+    done
+    ;;
+*) echo "uso: instalador boot|final RAIZ" >&2; exit 2 ;;
+esac

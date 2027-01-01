@@ -1,0 +1,11 @@
+#!/bin/sh
+# Nome e imagem no menu de boot do pendrive (roda dentro da pasta binary/).
+[ -f ../distro.conf ] || exit 0
+. ../distro.conf
+for f in $(find boot isolinux -name '*.cfg' 2>/dev/null); do
+    sed -i "s/Live system (amd64)/Iniciar o $NOME (testar ou instalar)/; s/Live system (amd64 fail-safe mode)/Modo de segurança (use se a tela ficar preta)/" "$f"
+done
+for f in $(find boot isolinux -name 'splash.png' 2>/dev/null); do
+    convert ../marca/fundos/$IDENTIDADE-escuro.png -resize "$(identify -format '%wx%h!' "$f")" "$f"
+done
+exit 0

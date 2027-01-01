@@ -1,0 +1,2 @@
+// Ponto de restauração antes de instalar, atualizar ou remover pacotes (só em Btrfs).
+DPkg::Pre-Invoke { "/usr/lib/distro/snapshot-antes-do-apt || true"; };

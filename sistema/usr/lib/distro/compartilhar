@@ -1,0 +1,14 @@
+#!/bin/sh
+# Liga ou desliga o compartilhamento de pastas (Samba) e a passagem dele no firewall.
+set -e
+case "$1" in
+    ligar)
+        systemctl enable --now smbd nmbd
+        firewall-cmd --quiet --permanent --add-service=samba
+        firewall-cmd --quiet --add-service=samba ;;
+    desligar)
+        firewall-cmd --quiet --permanent --remove-service=samba
+        firewall-cmd --quiet --remove-service=samba
+        systemctl disable --now smbd nmbd ;;
+    *) echo "uso: compartilhar ligar|desligar" >&2; exit 2 ;;
+esac

@@ -1,0 +1,3 @@
+[General]
+Prepend=firefox-esr.desktop;thunderbird.desktop;org.kde.dolphin.desktop;libreoffice-writer.desktop;libreoffice-calc.desktop;libreoffice-impress.desktop;org.kde.discover.desktop;systemsettings.desktop;org.kde.kcalc.desktop;distro-bem-vindo.desktop
+IgnoreDefaults=true
