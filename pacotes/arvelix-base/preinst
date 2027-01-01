@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+# O desvio impede que uma atualização do base-files traga o nome Debian de volta.
+if [ "$1" = install ] || [ "$1" = upgrade ]; then
+    O=/usr/lib/os-release
+    dono=$(dpkg-divert --listpackage $O || true)
+    if [ "$dono" = LOCAL ]; then   # primeiras ISOs do Arvelix
+        dpkg-divert --local --no-rename --remove $O; dono=
+    fi
+    if [ "$dono" != arvelix-base ]; then
+        [ -e $O.debian ] || cp -p $O $O.debian
+        dpkg-divert --package arvelix-base --no-rename --divert $O.debian --add $O
+    fi
+fi

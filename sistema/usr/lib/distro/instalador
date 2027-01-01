@@ -17,6 +17,7 @@ final)
     # Repositórios definitivos
     rm -f "$R"/etc/apt/sources.list "$R"/etc/apt/sources.list.d/*
     install -m644 "$R/usr/share/distro/debian.sources" "$R/etc/apt/sources.list.d/debian.sources"
+    [ ! -f "$R/usr/share/distro/arvelix.sources" ] || install -m644 "$R/usr/share/distro/arvelix.sources" "$R/etc/apt/sources.list.d/arvelix.sources"
 
     # Pontos de restauração (só em Btrfs)
     if [ "$(findmnt -no FSTYPE "$R")" = btrfs ]; then

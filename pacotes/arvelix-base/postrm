@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+if [ "$1" = remove ] || [ "$1" = disappear ]; then
+    O=/usr/lib/os-release
+    [ ! -e $O.debian ] || mv -f $O.debian $O
+    dpkg-divert --package arvelix-base --no-rename --remove $O || true
+    rm -rf /usr/share/plymouth/themes/distro /etc/apt/sources.list.d/arvelix.sources
+fi

@@ -1,0 +1,3 @@
+Esquemas de cores originais do Breeze (KDE, pacote kde-style-breeze-data).
+Autores: Andrew Lake, Marco Martin, Nate Graham. Licença: LGPL-2.0-or-later.
+Servem de base para os esquemas do Arvelix, que mudam só a cor de destaque.

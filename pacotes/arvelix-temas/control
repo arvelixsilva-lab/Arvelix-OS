@@ -1,0 +1,10 @@
+Package: arvelix-temas
+Version: @VER@
+Architecture: all
+Maintainer: Arvelix OS <arvelixsilva-lab@users.noreply.github.com>
+Homepage: https://github.com/arvelixsilva-lab/Arvelix-OS
+Section: kde
+Priority: optional
+Depends: plasma-workspace, libglib2.0-bin
+Description: temas, papéis de parede e logotipo do Arvelix OS
+ Seis temas em versão clara e escura, com cores e papéis de parede próprios.

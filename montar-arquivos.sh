@@ -50,6 +50,19 @@ while IFS='|' read -r id nome grupo _ _; do
     done
 done < marca/temas.conf
 echo "$IDENTIDADE" > "$D/usr/share/distro/identidade"
+# Esquemas de cores: Breeze com a cor de destaque de cada tema
+C="$D/usr/share/color-schemes"; mkdir -p "$C"
+cores() { # id modo nome cor base
+    sed "s/61,174,233/$4/g; s/^ColorScheme=.*/ColorScheme=Distro-$1-$2/; /^Name\[/d; s/^Name=.*/Name=$3 $2/" "marca/breeze/$5.colors" > "$C/Distro-$1-$2.colors"
+}
+while IFS='|' read -r id nome _ claro escuro; do
+    case "$id" in ''|\#*) continue ;; esac
+    cores "$id" claro "$nome" "$claro" BreezeLight
+    cores "$id" escuro "$nome" "$escuro" BreezeDark
+done < marca/temas.conf
+# As cores do tema padrão valem desde a primeira sessão, antes de o usuário escolher um tema
+{ echo; echo "[General]"; echo "ColorScheme=Distro-$IDENTIDADE-claro"; echo
+  awk '/^\[/ { ok = /^\[(Colors:|ColorEffects:|WM\])/ } ok' "$C/Distro-$IDENTIDADE-claro.colors"; } >> "$D/etc/xdg/kdeglobals"
 # Fotos avulsas
 find marca/fotos/extras -type f -iregex '.*\.\(jpe?g\|png\|webp\)' | sort | while read -r f; do
     n=$(basename "${f%.*}"); W="$D/usr/share/wallpapers/distro-foto-$(echo "$n" | tr ' ' '-')"
