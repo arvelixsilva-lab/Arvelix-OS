@@ -1,0 +1,311 @@
+#!/usr/bin/python3
+"""Ajuda em um clique: testa o computador, conserta o que é simples e monta um relatório para o suporte.
+
+  distro-ajuda testar              uma linha JSON por teste
+  distro-ajuda consertar ID        som-mudo | som-reiniciar | rede-religar | fila-limpar
+  distro-ajuda relatorio           texto sem nomes, endereços de rede nem números de série
+"""
+import getpass
+import ipaddress
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+
+def rodar(*cmd, limite=12):
+    """(código, saída). 127 quando o programa não existe."""
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=limite,
+                           env=dict(os.environ, LC_ALL="C.UTF-8", LANGUAGE="C"))
+        return r.returncode, r.stdout.strip()
+    except FileNotFoundError:
+        return 127, ""
+    except subprocess.TimeoutExpired:
+        return 124, ""
+
+
+def res(estado, texto, acao=None, rotulo=None):
+    return {"estado": estado, "texto": texto, "acao": acao, "rotulo": rotulo}
+
+
+# ---------------------------------------------------------------- testes
+def t_internet():
+    cod, s = rodar("nmcli", "-t", "-f", "TYPE,STATE,CONNECTION", "device")
+    if cod:
+        return res("info", "Não consegui consultar a rede deste computador.")
+    placas = [x.split(":", 2) for x in s.splitlines() if x.split(":")[0] in ("ethernet", "wifi")]
+    if not placas:
+        return res("erro", "Nenhuma placa de rede foi encontrada. Pode faltar o driver, ou a placa está desligada na BIOS.", "abrir:systemsettings kcm_networkmanagement", "Abrir rede")
+    ligadas = [p for p in placas if p[1].startswith("connected")]
+    if not ligadas:
+        cod, r = rodar("nmcli", "-t", "-f", "WIFI-HW,WIFI", "radio")
+        if any(p[0] == "wifi" for p in placas) and not cod and "disabled" in r:
+            return res("erro", "O Wi-Fi está desligado. Ligue no ícone de rede, perto do relógio, ou na tecla de avião do teclado.", "rede-religar", "Ligar a rede")
+        return res("erro", "Você não está conectado. Confira o cabo ou escolha o Wi-Fi no ícone de rede, perto do relógio.", "rede-religar", "Religar a rede")
+    nome = "pelo cabo" if ligadas[0][0] == "ethernet" else "pelo Wi-Fi"
+    if not any(" via " in x for x in rodar("ip", "route", "show", "default")[1].splitlines()):
+        return res("erro", f"Conectado {nome}, mas o roteador não deu um endereço a este computador. Religue a rede; se não resolver, reinicie o roteador.", "rede-religar", "Religar a rede")
+    # acesso de verdade primeiro: atrás de um proxy, os sites abrem mesmo sem DNS nem saída direta
+    portal = False
+    try:
+        with urllib.request.urlopen("http://detectportal.firefox.com/success.txt", timeout=8) as r:
+            if r.read(64).strip() == b"success":
+                return res("ok", f"Conectado {nome}, e os sites respondem.")
+            portal = True
+    except OSError:
+        pass
+    try:
+        socket.create_connection(("1.1.1.1", 443), 5).close()
+        fora = True
+    except OSError:
+        fora = False
+    try:
+        socket.getaddrinfo("deb.debian.org", 443)
+        nomes = True
+    except OSError:
+        nomes = False
+    if not nomes:
+        return res("erro", "A internet responde, mas os nomes dos sites não são encontrados (DNS). Reinicie o roteador; na empresa, avise o suporte." if fora else
+                   f"Conectado {nome}, mas sem internet. O problema parece ser do roteador ou da operadora.", "rede-religar", "Religar a rede")
+    if portal:
+        return res("aviso", "Esta rede pede um cadastro ou aceite antes de liberar a internet. Abra o navegador para continuar.",
+                   "abrir:xdg-open http://detectportal.firefox.com", "Abrir navegador")
+    if not fora:
+        return res("aviso", "A rede funciona, mas está barrando o acesso direto à internet. Em empresas, isso pode ser o proxy.")
+    return res("ok", f"Conectado {nome}, e os sites respondem.")
+
+
+def t_som():
+    cod, s = rodar("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@")
+    if cod == 127:
+        return res("info", "Não consegui consultar o som.")
+    if cod or "Volume" not in s:
+        return res("erro", "Nenhuma saída de som está ativa. Reinicie o som; se não resolver, confira a caixa ou o fone.", "som-reiniciar", "Reiniciar o som")
+    saida = re.search(r'node\.description = "([^"]+)"', rodar("wpctl", "inspect", "@DEFAULT_AUDIO_SINK@")[1])
+    onde = f" Saída: {saida.group(1)}." if saida else ""
+    if saida and "dummy" in saida.group(1).lower():
+        return res("erro", "O sistema não achou a placa de som. Reinicie o som ou o computador.", "som-reiniciar", "Reiniciar o som")
+    v = re.search(r"Volume: ([\d.]+)", s)
+    v = round(float(v.group(1)) * 100) if v else 0
+    if "MUTED" in s or v < 5:
+        return res("aviso", ("O som está mudo." if "MUTED" in s else f"O volume está em {v}%.") + onde, "som-mudo", "Ligar o som")
+    return res("ok", f"Volume em {v}%.{onde}", "som-teste", "Tocar um som")
+
+
+def t_impressora():
+    cod, s = rodar("lpstat", "-r")
+    if cod == 127:
+        return res("info", "O serviço de impressão não está instalado.")
+    if "not running" in s:
+        return res("erro", "O serviço de impressão está parado. Reinicie o computador.")
+    _, p = rodar("lpstat", "-p")
+    nomes = re.findall(r"^printer (\S+)", p, re.M)
+    if not nomes:
+        return res("aviso", "Nenhuma impressora instalada. Ligue a impressora e adicione.", "abrir:systemsettings kcm_printer_manager", "Adicionar")
+    fila = [x for x in rodar("lpstat", "-o")[1].splitlines() if x.strip()]
+    paradas = re.findall(r"^printer (\S+) disabled", p, re.M)
+    if paradas:
+        return res("erro", f"{paradas[0]} está pausada, com {len(fila)} trabalho(s) na fila. Confira papel, cabo e Wi-Fi da impressora.",
+                   "abrir:systemsettings kcm_printer_manager", "Ver impressoras")
+    if len(fila) >= 3:
+        return res("aviso", f"Há {len(fila)} trabalhos parados na fila. Um arquivo com problema costuma segurar os outros.", "fila-limpar", "Limpar a fila")
+    return res("ok", f"{len(nomes)} impressora(s) pronta(s).", "abrir:systemsettings kcm_printer_manager", "Ver impressoras")
+
+
+def t_disco():
+    pior = None
+    for onde, nome in (("/", "o disco do sistema"), ("/home", "a pasta dos usuários"), ("/boot/efi", "a partição de inicialização")):
+        try:
+            d = shutil.disk_usage(onde)
+        except OSError:
+            continue
+        livre = d.free / d.total if d.total else 1
+        minimo = 0 if onde == "/boot/efi" else 5e9
+        if livre < .05 or (minimo and d.free < minimo):
+            return res("erro", f"Quase sem espaço: {nome} tem só {d.free / 1e9:.1f} GB livres. Atualizações podem falhar.", "abrir:filelight", "Ver o que ocupa")
+        if livre < .12 and onde != "/boot/efi":
+            pior = res("aviso", f"Pouco espaço: {nome} tem {d.free / 1e9:.0f} GB livres.", "abrir:filelight", "Ver o que ocupa")
+    return pior or res("ok", f"{shutil.disk_usage('/').free / 1e9:.0f} GB livres.")
+
+
+def memoria():
+    m = {k: int(v.split()[0]) / 1048576 for k, v in (x.split(":") for x in Path("/proc/meminfo").read_text().splitlines())}
+    return m["MemTotal"], m["MemAvailable"]
+
+
+def t_memoria():
+    try:
+        total, livre = memoria()
+    except (OSError, KeyError, ValueError):
+        return res("info", "Não consegui consultar a memória.")
+    if livre / total < .08:
+        return res("aviso", f"Quase toda em uso: {livre:.1f} GB livres de {total:.1f} GB. Feche abas do navegador ou programas.", "abrir:plasma-systemmonitor", "Ver programas")
+    return res("ok", f"{livre:.1f} GB livres de {total:.1f} GB.")
+
+
+def t_relogio():
+    cod, s = rodar("timedatectl", "show", "-p", "NTP", "-p", "NTPSynchronized")
+    if cod:
+        return res("info", "Não consegui consultar o relógio.")
+    if "NTPSynchronized=yes" in s:
+        return res("ok", f"Certo pela internet: {time.strftime('%d/%m/%Y %H:%M')}.")
+    return res("aviso", f"Ainda não foi acertado pela internet. Agora ele marca {time.strftime('%d/%m/%Y %H:%M')}. Hora errada impede sites e o login da empresa.",
+               "abrir:systemsettings kcm_clock", "Ajustar")
+
+
+def t_sistema():
+    falhas = [x.split()[0] for x in rodar("systemctl", "--failed", "--plain", "--no-legend")[1].splitlines() if x.strip() and "." in x.split()[0]]
+    if Path("/run/reboot-required").exists():
+        return res("aviso", "Uma atualização espera o computador reiniciar.", "abrir:gdbus call --session --dest org.kde.LogoutPrompt --object-path /LogoutPrompt --method org.kde.LogoutPrompt.promptReboot", "Reiniciar")
+    if falhas:
+        return res("aviso", f"{len(falhas)} serviço(s) com falha: {', '.join(falhas[:3])}. Gere o relatório para o suporte.")
+    cod, s = rodar("dpkg", "--audit")
+    if not cod and s:
+        return res("erro", "Uma instalação ficou pela metade. Gere o relatório para o suporte.")
+    return res("ok", "Nenhum serviço com falha.")
+
+
+TESTES = (("internet", "Internet", t_internet), ("som", "Som", t_som), ("impressora", "Impressora", t_impressora), ("disco", "Espaço em disco", t_disco),
+          ("memoria", "Memória", t_memoria), ("relogio", "Data e hora", t_relogio), ("sistema", "Sistema", t_sistema))
+
+
+def todos():
+    for ident, nome, f in TESTES:
+        try:
+            r = f()
+        except Exception as e:      # um teste com problema não pode derrubar os outros
+            r = res("info", f"Não consegui testar ({type(e).__name__}).")
+        yield {"id": ident, "nome": nome, **r}
+
+
+# ------------------------------------------------------------- consertos
+def consertar(o_que):
+    if o_que == "som-mudo":
+        rodar("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0")
+        v = re.search(r"Volume: ([\d.]+)", rodar("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@")[1])
+        if not v or float(v.group(1)) < .3:
+            rodar("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "40%")
+        return tocar()
+    if o_que == "som-teste":
+        return tocar()
+    if o_que == "som-reiniciar":
+        cod = rodar("systemctl", "--user", "restart", "pipewire", "pipewire-pulse", "wireplumber", limite=30)[0]
+        time.sleep(3)
+        return cod
+    if o_que == "rede-religar":
+        rodar("nmcli", "networking", "off")
+        time.sleep(2)
+        cod = rodar("nmcli", "networking", "on")[0]
+        rodar("nmcli", "radio", "wifi", "on")
+        for _ in range(12):
+            time.sleep(1.5)
+            if rodar("nmcli", "-t", "-f", "STATE", "general")[1].startswith("connected"):
+                break
+        return cod
+    if o_que == "fila-limpar":
+        return rodar("cancel", "-a")[0]
+    print("conserto desconhecido", file=sys.stderr)
+    return 2
+
+
+def tocar():
+    for s in ("/usr/share/sounds/ocean/stereo/audio-volume-change.oga", "/usr/share/sounds/ocean/stereo/bell.oga",
+              "/usr/share/sounds/freedesktop/stereo/complete.oga"):
+        if Path(s).exists():
+            return rodar("pw-play", s)[0]
+    return 1
+
+
+# ------------------------------------------------------------- relatório
+def esconder(t):
+    """Tira do texto o que identifica a pessoa, o computador ou a rede."""
+    trocas = []
+    for v, m in ((os.uname().nodename.split(".")[0], "COMPUTADOR"), (getpass.getuser(), "USUARIO")):
+        if len(v) > 1 and v not in ("root", "debian", "linux", "localhost"):
+            trocas.append((v, m))
+    try:
+        for x in Path("/etc/passwd").read_text().splitlines():
+            c = x.split(":")
+            if 1000 <= int(c[2]) < 60000:
+                trocas.append((c[0], "USUARIO"))
+                trocas += [(p, "NOME") for p in re.split(r"[ ,]+", c[4]) if len(p) > 2]
+    except (OSError, ValueError, IndexError):
+        pass
+    for x in rodar("nmcli", "-t", "-f", "NAME", "connection")[1].splitlines():
+        x = x.replace("\\:", ":")
+        if len(x) > 2 and x not in ("lo", "docker0"):
+            trocas.append((x, "REDE"))
+    for v, m in sorted(set(trocas), key=lambda p: -len(p[0])):
+        t = re.sub(r"(?<![A-Za-z0-9])" + re.escape(v) + r"(?![A-Za-z0-9])", f"[{m}]", t, flags=re.I)
+    t = re.sub(r"/home/[^/\s:\"']+", "/home/[USUARIO]", t)
+    t = re.sub(r"[\w.+-]+@[\w-]+(\.[\w-]+)+", "[E-MAIL]", t)
+    t = re.sub(r"\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b", "[MAC]", t, flags=re.I)
+    t = re.sub(r"\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b", "[ID]", t, flags=re.I)
+    t = re.sub(r"\b[0-9a-f]{32,}\b", "[ID]", t, flags=re.I)
+    t = re.sub(r"(?i)(serial(?:\s*(?:number|no\.?))?\s*[:=]?\s*)\S+", r"\1[SERIE]", t)
+
+    def ip(m):
+        try:
+            a = ipaddress.ip_address(m.group(0).split("%")[0])
+        except ValueError:
+            return m.group(0)
+        return m.group(0) if a.is_loopback or a.is_unspecified else "[IP]"
+    t = re.sub(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.]*\d)", ip, t)
+    return re.sub(r"(?<![\w:])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])", ip, t, flags=re.I)
+
+
+def arquivo(p):
+    try:
+        return Path(p).read_text(errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def relatorio():
+    so = dict(x.split("=", 1) for x in arquivo("/etc/os-release").splitlines() if "=" in x)
+    p = ["RELATÓRIO DO ARVELIX PARA O SUPORTE", time.strftime("Gerado em %d/%m/%Y às %H:%M"),
+         "Nomes, endereços de rede e números de série foram trocados por etiquetas, como [IP].", "", "== Testes =="]
+    marca = {"ok": "OK   ", "aviso": "ATENÇÃO", "erro": "ERRO ", "info": "?    "}
+    p += [f"{marca[t['estado']]} {t['nome']}: {t['texto']}" for t in todos()]
+    cpu = re.search(r"model name\s*:\s*(.+)", arquivo("/proc/cpuinfo"))
+    p += ["", "== Computador ==",
+          f"Sistema: {so.get('PRETTY_NAME', '?').strip(chr(34))} build {so.get('BUILD_ID', '?').strip(chr(34))}",
+          f"Kernel: {os.uname().release}   Sessão: {os.environ.get('XDG_SESSION_TYPE', '?')}",
+          f"Modelo: {arquivo('/sys/class/dmi/id/sys_vendor')} {arquivo('/sys/class/dmi/id/product_name')}".rstrip(),
+          f"Processador: {cpu.group(1) if cpu else '?'}", "Ligado há " + (rodar("uptime", "-p")[1].removeprefix("up ") or "?")]
+    dispositivos = [x for x in rodar("lspci", "-k")[1].splitlines()]
+    video = [x for i, x in enumerate(dispositivos) if re.search(r"VGA|3D controller|Network|Ethernet|Audio|Wireless", x) or
+             ("driver in use" in x and i and any(re.search(r"VGA|3D controller|Network|Ethernet|Audio|Wireless", y) for y in dispositivos[max(0, i - 3):i]))]
+    p += ["", "== Peças e drivers ==", *(re.sub(r"^[0-9a-f:.]+ ", "", x) for x in video or ["não consultado"])]
+    for titulo, cmd in (("Discos", ("df", "-h", "-x", "tmpfs", "-x", "devtmpfs", "-x", "efivarfs", "--output=source,fstype,size,avail,pcent,target")),
+                        ("Memória", ("free", "-h")), ("Serviços com falha", ("systemctl", "--failed", "--plain", "--no-legend")),
+                        ("Pacotes do Arvelix", ("dpkg-query", "-W", "-f", "${Package} ${Version}\\n", "arvelix-*")),
+                        ("Erros desde que ligou (os últimos 60)", ("journalctl", "-b", "-p", "3", "-n", "60", "--no-pager", "-o", "short-monotonic", "--no-hostname"))):
+        p += ["", f"== {titulo} ==", rodar(*cmd, limite=25)[1] or "nada"]
+    return esconder("\n".join(p)) + "\n"
+
+
+def main():
+    a = sys.argv[1:]
+    if a == ["testar"]:
+        for t in todos():
+            print(json.dumps(t, ensure_ascii=False), flush=True)
+        return 0
+    if a == ["relatorio"]:
+        print(relatorio(), end="")
+        return 0
+    if len(a) == 2 and a[0] == "consertar":
+        return consertar(a[1])
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
