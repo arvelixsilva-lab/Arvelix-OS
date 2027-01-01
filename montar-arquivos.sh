@@ -56,7 +56,8 @@ while IFS='|' read -r id nome grupo _ _; do
             "$L/metadata.json" "$L/contents/defaults" "$L/contents/splash/Splash.qml"
         # Tela de apresentação: o papel de parede suavizado, e a miniatura que as Configurações mostram
         mkdir -p "$L/contents/splash/images"
-        convert "$I" -resize 1920x1080! -fill "$sf" -colorize 38 -strip -quality 82 "$L/contents/splash/images/fundo.jpg"
+        recorte=(); [ "$id" != "$IDENTIDADE" ] || recorte=(-crop 1920x1080+40+560 +repage)   # sem a constelação atrás do logotipo
+        convert "$I" "${recorte[@]}" -resize 1920x1080! -fill "$sf" -colorize 38 -strip -quality 82 "$L/contents/splash/images/fundo.jpg"
         convert "$L/contents/splash/images/fundo.jpg" -resize 960x540! \( "marca/logos/$IDENTIDADE.png" -resize 133x \) -gravity center -geometry +0-21 -composite \
             -fill "$st" -draw "roundrectangle 400,362 560,369 3,3" -strip -quality 90 "jpeg:$L/contents/previews/splash.png"
     done
