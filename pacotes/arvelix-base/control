@@ -5,7 +5,7 @@ Maintainer: Arvelix OS <arvelixsilva-lab@users.noreply.github.com>
 Homepage: https://github.com/arvelixsilva-lab/Arvelix-OS
 Section: misc
 Priority: optional
-Depends: base-files, arvelix-temas (= @VER@), arvelix-bem-vindo, arvelix-grub-btrfs, plasma-workspace, plymouth, plymouth-themes, initramfs-tools, timeshift
+Depends: base-files, arvelix-temas (= @VER@), arvelix-bem-vindo, arvelix-grub-btrfs, plasma-workspace, plymouth, plymouth-themes, initramfs-tools, timeshift, earlyoom
 Description: configurações básicas do Arvelix OS
  Nome do sistema, padrões do Plasma, tela de inicialização, pontos de
  restauração automáticos e endereço das atualizações.

@@ -26,6 +26,7 @@ if [ -d $S ] && [ ! -e $S/theme.conf.user ]; then
 fi
 
 systemctl enable distro-primeiro-ponto.timer >/dev/null 2>&1 || true
+if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; systemctl try-restart earlyoom.service || true; fi
 
 # Em quem já tem o sistema instalado: endereço das atualizações e menu do GRUB
 if [ -n "$2" ] && [ ! -d /run/live/medium ]; then

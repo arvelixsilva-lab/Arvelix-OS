@@ -4,7 +4,7 @@
 #   distro-tema --cor '#RRGGBB'|tema       cor de destaque
 #   distro-tema --icones tema|papirus
 #   distro-tema --cursor NOME              ex.: breeze_cursors
-#   distro-tema --fundo ARQUIVO|tema       papel de parede
+#   distro-tema --fundo ARQUIVO|tema [claro|escuro]   papel de parede e, se vier, o modo que combina com ele
 #   distro-tema --hora                     usado pelo temporizador do modo automático
 C="${XDG_CONFIG_HOME:-$HOME/.config}/distro-aparencia"
 ler() { sed -n "s/^$1=//p" "$C" 2>/dev/null | tail -1; }
@@ -18,6 +18,10 @@ uso() {
     exit 2
 }
 da_hora() { h=$(date +%H); if [ "$h" -ge 6 ] && [ "$h" -lt 18 ]; then echo claro; else echo escuro; fi; }
+
+# Um pedido por vez: cliques seguidos misturariam as cores de um tema com o papel de parede de outro
+exec 9> "${XDG_RUNTIME_DIR:-/tmp}/distro-tema.$(id -u).trava"
+flock -w 60 9
 
 atual=$(kreadconfig6 --file kdeglobals --group KDE --key LookAndFeelPackage)   # distro.TEMA.MODO
 case "$atual" in
@@ -81,6 +85,12 @@ case "$1" in
         if [ "$2" = tema ]; then guardar fundo ""
         elif [ -f "$2" ]; then guardar fundo "$(readlink -f "$2")"
         else uso; fi
+        case "$3" in
+            claro|escuro)
+                if [ "$3" != "$modo" ] && [ "$(ler modo)" != auto ]; then
+                    modo=$3; guardar modo "$3"; aplicar; exit 0
+                fi ;;
+        esac
         fundo ;;
     --hora)
         [ "$(ler modo)" = auto ] || exit 0

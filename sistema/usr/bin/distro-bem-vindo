@@ -397,6 +397,7 @@ class Janela(QWidget):
         h = QHBoxLayout()
         h.addWidget(QLabel("<b>Modo</b>"))
         g_modo = QButtonGroup(self)
+        self.b_modo = {}
         for modo, nome, icone in (("claro", "Claro", "weather-clear"), ("escuro", "Escuro", "weather-clear-night"),
                                   ("auto", "Automático", "clock")):
             b = QPushButton(QIcon.fromTheme(icone), nome)
@@ -405,6 +406,7 @@ class Janela(QWidget):
             b.setMinimumWidth(110)
             b.clicked.connect(lambda _=False, m=modo: self.mudar_modo(m))
             g_modo.addButton(b)
+            self.b_modo[modo] = b
             h.addWidget(b)
         d = QLabel("Automático: claro das 6h às 18h, escuro à noite.")
         d.setEnabled(False)
@@ -434,7 +436,7 @@ class Janela(QWidget):
 
     def aba_fundo(self):
         w, v = self.aba()
-        t = QLabel("Use uma foto sua, ou misture: o papel de parede de um tema com as cores de outro.")
+        t = QLabel("Use uma foto sua, ou o papel de parede de um tema com as cores de outro. O modo claro ou escuro acompanha a imagem.")
         t.setWordWrap(True)
         v.addWidget(t)
         h = QHBoxLayout()
@@ -455,7 +457,7 @@ class Janela(QWidget):
                 arq = next(iter(sorted(Path(f"/usr/share/wallpapers/distro-{ident}-{modo}/contents/images").glob("3840x2160.*"))), None)
                 if arq:
                     b = self.cartao(f"{nome}, {modo}", miniatura(MINIATURAS.format(ident, modo), 196, 110), str(arq) == atual, self.g_fundo,
-                                    lambda a=str(arq): self.mudar_fundo(a))
+                                    lambda a=str(arq), m=modo: self.mudar_fundo(a, m))
                     grade.addWidget(b, i // 3, i % 3)
                     i += 1
         v.addLayout(grade)
@@ -468,10 +470,12 @@ class Janela(QWidget):
         if arq:
             self.mudar_fundo(arq)
 
-    def mudar_fundo(self, arq):
+    def mudar_fundo(self, arq, modo=None):
         if arq == "tema" or not self.g_fundo.checkedButton():
             self.desmarcar(self.g_fundo)
-        disparar("distro-tema", "--fundo", arq)
+        if modo and not self.auto and modo != self.modo:
+            self.mostrar_modo(modo)
+        disparar("distro-tema", "--fundo", arq, *([modo] if modo else []))
 
     @staticmethod
     def desmarcar(grupo):
@@ -619,11 +623,16 @@ class Janela(QWidget):
         self.desmarcar(self.g_fundo)
         disparar("distro-tema", ident, "auto" if self.auto else self.modo)
 
+    def mostrar_modo(self, modo):
+        """Acerta o botão e as miniaturas, sem aplicar nada."""
+        self.modo = modo
+        self.b_modo["auto" if self.auto else modo].setChecked(True)
+        for ident, b in self.cartoes.items():
+            b.setIcon(miniatura(MINIATURAS.format(ident, modo), 196, 110))
+
     def mudar_modo(self, modo):
         self.auto = modo == "auto"
-        self.modo = ("claro" if 6 <= time.localtime().tm_hour < 18 else "escuro") if self.auto else modo
-        for ident, b in self.cartoes.items():
-            b.setIcon(miniatura(MINIATURAS.format(ident, self.modo), 196, 110))
+        self.mostrar_modo(("claro" if 6 <= time.localtime().tm_hour < 18 else "escuro") if self.auto else modo)
         self.tema_id = self.tema_id or "@IDENTIDADE@"
         self.cartoes[self.tema_id].setChecked(True)
         disparar("distro-tema", self.tema_id, modo)
