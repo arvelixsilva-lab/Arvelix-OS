@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Ícones da área de trabalho
+Comment=Mostrar Computador, Lixeira, Rede e outros na área de trabalho
+Exec=distro-bem-vindo --mesa
+Icon=user-desktop
+Categories=Settings;
+Keywords=icones;ícones;area de trabalho;lixeira;meu computador;este computador;desktop;atalhos;rede;
+StartupWMClass=distro-bem-vindo

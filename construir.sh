@@ -12,7 +12,7 @@ erro() { echo "ERRO: $*" >&2; exit 1; }
 
 echo "==> Ferramentas"
 apt-get update -qq
-apt-get install -y -qq live-build librsvg2-bin imagemagick curl wget git ca-certificates >/dev/null
+apt-get install -y -qq live-build librsvg2-bin imagemagick python3 curl wget git ca-certificates >/dev/null
 
 echo "==> Conferindo os nomes dos pacotes"
 # Consulta os índices do Debian sem mexer nos repositórios desta máquina.

@@ -29,8 +29,8 @@ jobs:
       - name: Conferir os scripts
         run: |
           git config --global --add safe.directory "$PWD"
-          shellcheck -S warning -e SC2044,SC2054 construir.sh montar-arquivos.sh auto/* config/hooks/normal/* marca/fotos/*.sh sistema/usr/bin/distro-tema sistema/usr/bin/distro-janelas sistema/usr/bin/distro-barra pacotes/*.sh pacotes/*/p*inst pacotes/*/postrm
-          python3 -m py_compile sistema/usr/bin/distro-bem-vindo sistema/usr/bin/distro-site sistema/usr/bin/distro-ajuda sistema/usr/bin/distro-windows sistema/usr/lib/distro/empresa sistema/usr/lib/distro/pastas-da-rede sistema/usr/lib/distro/primeiro-login
+          shellcheck -S warning -e SC2044,SC2054 construir.sh montar-arquivos.sh auto/* config/hooks/normal/* marca/fotos/*.sh sistema/usr/bin/distro-tema sistema/usr/bin/distro-icones sistema/usr/bin/distro-janelas sistema/usr/bin/distro-barra sistema/usr/lib/distro/programa pacotes/*.sh pacotes/*/p*inst pacotes/*/postrm
+          python3 -m py_compile sistema/usr/bin/distro-bem-vindo sistema/usr/bin/distro-site sistema/usr/bin/distro-procurar sistema/usr/bin/distro-ajuda sistema/usr/bin/distro-windows sistema/usr/lib/distro/empresa sistema/usr/lib/distro/pastas-da-rede sistema/usr/lib/distro/primeiro-login
           for f in sistema/etc/calamares/settings.conf sistema/etc/calamares/modules/*.conf; do python3 -c "import sys,yaml; yaml.safe_load(open(sys.argv[1]))" "$f"; done
       - uses: actions/cache@v5
         with:
@@ -56,6 +56,28 @@ jobs:
           du -sh /usr/share/wallpapers; identify /usr/share/wallpapers/distro-lencois-claro/contents/images/*
           apt-get install -y -qq --reinstall base-files >/dev/null; . /etc/os-release; [ "$ID_LIKE" = debian ]   # o nome resiste à atualização do Debian
           apt-get purge -y -qq arvelix-base >/dev/null; grep '^NAME="Debian' /etc/os-release
+      - name: Procurar e instalar pela Central
+        shell: bash
+        run: |
+          nega() { if "$@"; then echo "::error::deveria ter recusado: $*"; exit 1; fi; }
+          apt-get update -qq   # agora com o catálogo de programas, que vem com o appstream
+          mkdir -p /var/lib/flatpak/appstream/flathub/x86_64/active
+          wget -q -O /var/lib/flatpak/appstream/flathub/x86_64/active/appstream.xml.gz https://dl.flathub.org/repo/appstream/x86_64/appstream.xml.gz
+          time distro-procurar --atualizar
+          time distro-procurar intellij | tee /tmp/r.json
+          python3 -c "import json; d=json.load(open('/tmp/r.json')); assert d['flathub'][0]['id'].startswith('com.jetbrains.IntelliJ'), d; assert not d['faltam']"
+          distro-procurar gimp | python3 -c "import json,sys; d=json.load(sys.stdin); print(d); assert d['debian'][0]['id']=='deb:gimp' and d['flathub'][0]['id']=='org.gimp.GIMP'"
+          distro-procurar --tecnicos maven | python3 -c "import json,sys; assert json.load(sys.stdin)['debian'][0]['id']=='deb:maven'"
+          P=/usr/lib/distro/programa
+          $P instalar galculator > p.log 2>&1 || { cat p.log; exit 1; }
+          command -v galculator; nega $P remover bash; nega $P instalar 'galculator-'; nega $P instalar naoexiste-xyz
+          $P remover galculator > p.log 2>&1 || { cat p.log; exit 1; }
+          nega command -v galculator
+          # as bordas de janela do Arvelix dependem do Aurorae: em que pacote do KWin ele vem?
+          cd /tmp; apt-get download -qq kwin-common kwin-data kwin-x11 kwin-wayland
+          for p in kwin-*.deb; do dpkg-deb -c "$p" | grep -o 'plugins/.*aurorae.*\.so$' | sed "s/^/${p%%_*}: /" || true; done | tee aurorae.txt
+          grep -q 'kdecoration3/org.kde.kwin.aurorae.so' aurorae.txt
+          apt-get install -s -qq apt-config-icons >/dev/null
       - name: Conferir a vitrine no Flathub
         run: |
           ruins=0

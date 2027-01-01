@@ -1,0 +1,46 @@
+#!/bin/sh
+# Ícones da área de trabalho, como no Windows:  distro-icones listar | por NOME | tirar NOME
+# NOME: computador pasta lixeira rede configuracoes central
+#   distro-icones atalho ARQUIVO...      atalho de programa (.desktop), arquivo ou pasta
+#   distro-icones sem-atalho ARQUIVO     tira o atalho; o arquivo de verdade nunca é apagado
+M=$(xdg-user-dir DESKTOP 2>/dev/null); [ -n "$M" ] && [ "$M" != "$HOME" ] || M="$HOME/Desktop"
+NOMES="computador pasta lixeira rede configuracoes central"
+uso() { sed -n '2,5s/^# //p' "$0" >&2; exit 2; }
+arq() { echo "$M/arvelix-$1.desktop"; }
+
+ligado() { [ -L "$1" ] && [ "$(readlink -f "$1")" = "$(readlink -f "$2")" ]; }
+
+case "$1" in
+    atalho)
+        shift; [ $# -gt 0 ] || uso; mkdir -p "$M" || exit 1
+        for a in "$@"; do
+            case "$a" in /*) ;; *) a="$PWD/$a" ;; esac
+            a=${a%/}; [ -e "$a" ] && [ "$(dirname "$a")" != "$M" ] || continue
+            b=$(basename "$a"); d="$M/$b"; n=2
+            while [ -e "$d" ] || [ -L "$d" ]; do
+                ! ligado "$d" "$a" || continue 2
+                d="$M/$n - $b"; n=$((n + 1))
+            done
+            ln -s "$a" "$d"
+        done
+        exit 0 ;;
+    sem-atalho)
+        [ -n "${2:-}" ] || uso
+        for d in "$M"/*; do ! ligado "$d" "$2" || rm -f "$d"; done
+        exit 0 ;;
+    listar) for n in $NOMES; do [ ! -e "$(arq "$n")" ] || echo "$n"; done; exit 0 ;;
+    por|tirar) case " $NOMES " in *" ${2:-/} "*) ;; *) uso ;; esac ;;
+    *) uso ;;
+esac
+if [ "$1" = tirar ]; then rm -f "$(arq "$2")"; exit 0; fi
+mkdir -p "$M" || exit 1
+link() { printf '[Desktop Entry]\nType=Link\nName=%s\nIcon=%s\nURL[$e]=%s\n' "$1" "$2" "$3"; }
+prog() { printf '[Desktop Entry]\nType=Application\nName=%s\nIcon=%s\nExec=%s\n' "$1" "$2" "$3"; }
+case "$2" in
+    computador) link "Computador" computer "file:///" ;;
+    pasta) link "Minha pasta" user-home "file://\$HOME" ;;
+    lixeira) link "Lixeira" user-trash-full "trash:/"; echo "EmptyIcon=user-trash" ;;
+    rede) link "Rede" folder-network "remote:/" ;;
+    configuracoes) prog "Configurações" systemsettings systemsettings ;;
+    central) prog "Central Arvelix" distro-logo distro-bem-vindo ;;
+esac > "$(arq "$2").novo" && chmod 755 "$(arq "$2").novo" && mv "$(arq "$2").novo" "$(arq "$2")"

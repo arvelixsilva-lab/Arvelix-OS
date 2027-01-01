@@ -5,6 +5,7 @@
   distro-ajuda consertar ID        som-mudo | som-reiniciar | rede-religar | fila-limpar
   distro-ajuda relatorio           texto sem nomes, endereços de rede nem números de série
 """
+import glob
 import getpass
 import ipaddress
 import json
@@ -108,7 +109,7 @@ def t_impressora():
     _, p = rodar("lpstat", "-p")
     nomes = re.findall(r"^printer (\S+)", p, re.M)
     if not nomes:
-        return res("aviso", "Nenhuma impressora instalada. Ligue a impressora e adicione.", "abrir:systemsettings kcm_printer_manager", "Adicionar")
+        return res("info", "Nenhuma impressora instalada. Se você tem uma, ligue e adicione.", "abrir:systemsettings kcm_printer_manager", "Adicionar")
     fila = [x for x in rodar("lpstat", "-o")[1].splitlines() if x.strip()]
     paradas = re.findall(r"^printer (\S+) disabled", p, re.M)
     if paradas:
@@ -287,7 +288,8 @@ def relatorio():
     for titulo, cmd in (("Discos", ("df", "-h", "-x", "tmpfs", "-x", "devtmpfs", "-x", "efivarfs", "--output=source,fstype,size,avail,pcent,target")),
                         ("Memória", ("free", "-h")), ("Serviços com falha", ("systemctl", "--failed", "--plain", "--no-legend")),
                         ("Pacotes do Arvelix", ("dpkg-query", "-W", "-f", "${Package} ${Version}\\n", "arvelix-*")),
-                        ("Erros desde que ligou (os últimos 60)", ("journalctl", "-b", "-p", "3", "-n", "60", "--no-pager", "-o", "short-monotonic", "--no-hostname"))):
+                        ("Erros desde que ligou (os últimos 60)" + ("" if os.access(next(iter(glob.glob("/var/log/journal/*/system.journal") + glob.glob("/run/log/journal/*/system.journal")), "/"), os.R_OK)
+                                                                  else ", só os desta conta: os do sistema pedem administrador"), ("journalctl", "-q", "-b", "-p", "3", "-n", "60", "--no-pager", "-o", "short-monotonic", "--no-hostname"))):
         p += ["", f"== {titulo} ==", rodar(*cmd, limite=25)[1] or "nada"]
     return esconder("\n".join(p)) + "\n"
 

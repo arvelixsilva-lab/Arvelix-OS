@@ -4,6 +4,7 @@ import html
 import json
 import os
 import pwd
+import re
 import shutil
 import subprocess
 import sys
@@ -11,7 +12,7 @@ import time
 import unicodedata
 from pathlib import Path
 
-from PyQt6.QtCore import QPoint, QProcess, QProcessEnvironment, QRect, QSize, Qt, QTimer, QUrl
+from PyQt6.QtCore import QPoint, QPointF, QProcess, QProcessEnvironment, QRect, QSize, Qt, QTimer, QUrl
 from PyQt6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPalette, QPixmap
 from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
@@ -48,12 +49,15 @@ def ler_programas():
     return [tuple(x.split("|")) for x in linhas if x.count("|") == 4 and not x.startswith("#")]
 
 
-# A Central tem visual próprio, escuro, igual ao do instalador: não muda com o tema escolhido.
+# Visual próprio, igual ao do instalador. Este é o escuro; o claro sai dele, trocando as cores pela tabela CLARO.
 ESTILO = """
 * { color: #e8eefb; }
+QWidget#lado, QWidget#lado QWidget { background: #070f26; }
+QWidget#faixa QLabel { color: #e8eefc; }
 QWidget#janela, QScrollArea, QWidget#folha, QStackedWidget, QWidget#fixo { background: #0a1430; }
 QMessageBox, QDialog { background: #101d40; }
 QListWidget { background: #070f26; border: none; padding: 6px; outline: none; }
+QListWidget#atalhos { border: 1px solid #243d6b; border-radius: 10px; }
 QListWidget::item { border-radius: 9px; padding: 9px 10px; margin: 2px 4px; color: #c3d0e8; }
 QListWidget::item:hover { background: #14234a; }
 QListWidget::item:selected { background: #1a7f95; color: white; }
@@ -73,11 +77,12 @@ QPushButton#acao:hover { background: #182a58; border-color: #2aa3b5; }
 QPushButton#acao:focus { border: 2px solid @COR_REALCE@; }
 QPushButton#categoria { border-radius: 12px; padding: 5px 13px; }
 QCheckBox { spacing: 8px; }
-QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid #7f9bcb; border-radius: 4px; background: #0d1a3a; }
-QCheckBox::indicator:checked { background: #1a7f95; border-color: @COR_REALCE@; image: url(/usr/share/icons/breeze-dark/actions/16/checkmark.svg); }
+QCheckBox::indicator, QListWidget::indicator { width: 16px; height: 16px; border: 1px solid #7f9bcb; border-radius: 4px; background: #0d1a3a; }
+QCheckBox::indicator:checked, QListWidget::indicator:checked { background: #1a7f95; border-color: @COR_REALCE@; image: url(/usr/share/icons/breeze-dark/actions/16/checkmark.svg); }
 QCheckBox:focus { text-decoration: underline; }
 QToolButton { background: #111e42; border: 1px solid #243d6b; border-radius: 12px; padding: 6px; }
 QToolButton:hover { background: #182a58; }
+QToolButton#modo { padding: 5px 10px; border-radius: 9px; }
 QToolButton:checked { background: #17456b; border: 2px solid @COR_REALCE@; }
 QToolButton::menu-indicator { image: none; }
 QLineEdit, QPlainTextEdit { background: #0d1a3a; border: 1px solid #35558c; border-radius: 9px; padding: 7px 10px; selection-background-color: #1a7f95; }
@@ -88,8 +93,8 @@ QMenu { background: #14234a; border: 1px solid #35558c; padding: 5px; }
 QMenu::item { padding: 6px 18px; border-radius: 6px; }
 QMenu::item:selected { background: #1a7f95; }
 QTabBar::tab { background: transparent; color: #a7b7d4; padding: 9px 14px; border-bottom: 3px solid transparent; }
-QTabBar::tab:hover { color: white; }
-QTabBar::tab:selected { color: white; border-bottom-color: @COR_REALCE@; }
+QTabBar::tab:hover { color: #e8eefb; }
+QTabBar::tab:selected { color: #e8eefb; border-bottom-color: @COR_REALCE@; }
 QTabBar::tab:focus { background: #14234a; }
 QProgressBar { background: #16233f; border: none; border-radius: 4px; max-height: 8px; }
 QProgressBar::chunk { background: @COR_REALCE@; border-radius: 4px; }
@@ -100,6 +105,41 @@ QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::su
 QToolTip { background: #14234a; border: 1px solid #35558c; }
 """
 
+CLARO = {"#e8eefb": "#16233f", "#0a1430": "#f3f6fb", "#101d40": "#ffffff", "#070f26": "#e4ebf5", "#c3d0e8": "#33435f", "#14234a": "#d8e2f0", "#1a7f95": "#14748a",
+         "#111e42": "#ffffff", "#243d6b": "#cbd7e8", "#35609c": "#8fb0d8", "#a7b7d4": "#51617d", "#1b2f5c": "#e6edf7", "#35558c": "#a9bbd6", "#26417a": "#d5e1f2",
+         "#2aa3b5": "#14748a", "#2092aa": "#1a889f", "#16233f": "#e6ebf3", "#24365a": "#d5deea", "#7f91b3": "#6f7f99", "#182a58": "#eaf2fb", "#17456b": "#d3ebf0",
+         "#0d1a3a": "#ffffff", "#2b4470": "#b5c4da", "#3a5b92": "#93a9c9", "#7f9bcb": "#7088b0", "@COR_REALCE@": "#0f7f8f"}
+MODO_CENTRAL = MARCA.parent / "central-arvelix"
+
+
+def modo_central():
+    """escura, clara ou sistema"""
+    try:
+        m = MODO_CENTRAL.read_text().strip()
+    except OSError:
+        m = ""
+    return m if m in ("clara", "sistema") else "escura"
+
+
+def vestir(app):
+    """Aplica as cores da Central. O estilo é próprio e estável: trocar o tema do sistema não a desmonta."""
+    m = modo_central()
+    if m == "sistema":
+        m = "clara" if Janela.tema_atual().endswith("claro") else "escura"
+    clara = m == "clara"
+    app.setStyle("Fusion")
+    pasta = "breeze" if clara else "breeze-dark"
+    if Path("/usr/share/icons", pasta).is_dir():
+        QIcon.setThemeName(pasta)
+
+    def cor(c):
+        return CLARO.get(c, c) if clara else c
+    cores = QPalette(QColor(cor("#1b2f5c")), QColor(cor("#0a1430")))
+    cores.setColor(QPalette.ColorRole.Link, QColor("#0f6f86" if clara else "#5fd4e0"))
+    cores.setColor(QPalette.ColorRole.PlaceholderText, QColor("#66758f" if clara else "#8fa2c4"))
+    app.setPalette(cores)
+    app.setStyleSheet(re.sub("|".join(map(re.escape, CLARO)), lambda x: cor(x.group(0)), ESTILO))
+
 
 class Icones:
     """Ícone de um programa: o do próprio sistema, o que a loja já baixou ou o do Flathub."""
@@ -107,14 +147,18 @@ class Icones:
     rede = None
 
     @classmethod
-    def por(cls, rotulo, ident, nome, lado=48):
-        for arq in (Path("/usr/share/icons/Papirus/64x64/apps", ident + ".svg"),
+    def por(cls, rotulo, ident, nome, lado=48, arquivo=""):
+        deb = ident.startswith("deb:")
+        for arq in (Path(arquivo or "/nao-tem"), Path("/usr/share/icons/Papirus/64x64/apps", ident + ".svg"),
                     Path("/var/lib/flatpak/appstream/flathub/x86_64/active/icons/128x128", ident + ".png"),
                     cls.pasta / (ident + ".png")):
             if arq.exists():
                 rotulo.setPixmap(QIcon(str(arq)).pixmap(lado, lado))
                 return
-        rotulo.setPixmap(cls.letra(nome, lado))
+        tema = QIcon.fromTheme(ident[4:]) if deb else QIcon()
+        rotulo.setPixmap(cls.letra(nome, lado) if tema.isNull() else tema.pixmap(lado, lado))
+        if deb:
+            return
         cls.rede = cls.rede or QNetworkAccessManager()
         pedido = QNetworkRequest(QUrl(f"https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/{ident}.png"))
         pedido.setTransferTimeout(15000)
@@ -157,6 +201,7 @@ class Faixa(QWidget):
 
     def __init__(self):
         super().__init__()
+        self.setObjectName("faixa")
         self.arte = QPixmap("/usr/share/distro/faixa.jpg")
         self.setMinimumHeight(210)
 
@@ -265,9 +310,42 @@ def disparar(*cmd):
     subprocess.Popen(cmd, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def pasta_mesa():
+    r = subprocess.run(["xdg-user-dir", "DESKTOP"], capture_output=True, text=True)
+    return Path(r.stdout.strip() or Path.home() / "Desktop")
+
+
+def programas_do_menu():
+    """[(nome, arquivo .desktop, ícone)] do que aparece no menu iniciar, em ordem alfabética"""
+    casa = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
+    achados = {}
+    for base in (casa, casa / "flatpak/exports/share", Path("/var/lib/flatpak/exports/share"), Path("/usr/local/share"), Path("/usr/share")):
+        for arq in sorted((base / "applications").rglob("*.desktop")):
+            if arq.name in achados:
+                continue
+            campos, grupo = {}, ""
+            try:
+                for linha in arq.read_text(errors="replace").splitlines():
+                    if linha.startswith("["):
+                        grupo = linha
+                    elif grupo == "[Desktop Entry]" and "=" in linha:
+                        k, _, x = linha.partition("=")
+                        campos.setdefault(k.strip(), x.strip())
+            except OSError:
+                continue
+            so, fora = campos.get("OnlyShowIn", ""), campos.get("NotShowIn", "")
+            achados[arq.name] = None
+            if campos.get("Type") == "Application" and "true" not in (campos.get("NoDisplay"), campos.get("Hidden")) and (not so or "KDE" in so) and "KDE" not in fora:
+                achados[arq.name] = (campos.get("Name[pt_BR]") or campos.get("Name[pt]") or campos.get("Name", arq.stem), str(arq), campos.get("Icon", ""))
+    return sorted((x for x in achados.values() if x), key=lambda x: Janela.simples(x[0]))
+
+
 def miniatura(caminho, w=250, h=140, raio=10):
+    # desenha no tamanho real da tela: em 125% ou 150% a miniatura não fica esticada
+    e = max(1.0, QApplication.instance().devicePixelRatio())
     orig = QPixmap(caminho)
-    saida = QPixmap(w, h)
+    saida = QPixmap(round(w * e), round(h * e))
+    saida.setDevicePixelRatio(e)
     saida.fill(Qt.GlobalColor.transparent)
     p = QPainter(saida)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -275,8 +353,9 @@ def miniatura(caminho, w=250, h=140, raio=10):
     forma.addRoundedRect(0, 0, w, h, raio, raio)
     p.setClipPath(forma)
     if not orig.isNull():
-        orig = orig.scaled(w, h, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
-        p.drawPixmap((w - orig.width()) // 2, (h - orig.height()) // 2, orig)
+        orig = orig.scaled(saida.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+        orig.setDevicePixelRatio(e)
+        p.drawPixmap(QPointF((w - orig.width() / e) / 2, (h - orig.height() / e) / 2), orig)
     p.end()
     return QIcon(saida)
 
@@ -398,7 +477,7 @@ class Janela(QWidget):
         raiz.setSpacing(0)
         lado = QWidget()
         lado.setFixedWidth(228)
-        lado.setStyleSheet("background: #070f26")
+        lado.setObjectName("lado")
         vl = QVBoxLayout(lado)
         vl.setContentsMargins(0, 16, 0, 12)
         h = QHBoxLayout()
@@ -415,6 +494,22 @@ class Janela(QWidget):
         self.menu.setIconSize(QSize(22, 22))
         self.menu.setAccessibleName("Páginas")
         vl.addWidget(self.menu, 1)
+        m = QToolButton()
+        m.setObjectName("modo")
+        m.setText({"escura": "Central escura", "clara": "Central clara", "sistema": "Igual ao sistema"}[modo_central()])
+        m.setAccessibleName(f"Modo da Central: {m.text()}")
+        m.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        opcoes = QMenu(m)
+        for chave, rotulo in (("escura", "Escura"), ("clara", "Clara"), ("sistema", "Igual ao sistema")):
+            x = opcoes.addAction(rotulo, lambda c=chave: self.mudar_modo_central(c))
+            x.setCheckable(True)
+            x.setChecked(chave == modo_central())
+        m.setMenu(opcoes)
+        h = QHBoxLayout()
+        h.setContentsMargins(18, 0, 10, 8)
+        h.addWidget(m)
+        h.addStretch()
+        vl.addLayout(h)
         versao = fraco(f"{NOME} {VERSAO}<br>build {self.build()}")
         versao.setContentsMargins(20, 0, 10, 0)
         vl.addWidget(versao)
@@ -424,6 +519,7 @@ class Janela(QWidget):
 
         self.programas = ler_programas()
         self.fila, self.agora, self.vitrine = [], None, {}
+        self.nomes, self.abrir_deb, self.achados, self.p_busca = {}, {}, [], None
         self.instalados_ = set() if PENDRIVE else self.instalados()
         self.indice = {}
         self.pagina("inicio", "Início", "go-home", self.pg_inicio())
@@ -464,6 +560,17 @@ class Janela(QWidget):
             rodape.layout().setContentsMargins(34, 10, 34, 14)
             g.addWidget(rodape)
         self.paginas.addWidget(fora)
+
+    def mudar_modo_central(self, modo):
+        """Guarda a escolha e reabre a Central na mesma página."""
+        if any(p.state() != QProcess.ProcessState.NotRunning for p in self.findChildren(QProcess)):
+            QMessageBox.information(self, NOME, "Espere terminar o que está em andamento e troque o modo depois.")
+            return
+        MODO_CENTRAL.parent.mkdir(parents=True, exist_ok=True)
+        MODO_CENTRAL.write_text(modo + "\n")
+        pagina = next(k for k, i in self.indice.items() if i == self.paginas.currentIndex())
+        disparar(sys.argv[0], "--" + pagina)
+        self.close()
 
     def ir(self, chave):
         self.menu.setCurrentRow(self.indice[chave])
@@ -707,11 +814,13 @@ class Janela(QWidget):
         for nome, icone, conteudo in (("Temas", "preferences-desktop-theme-global", self.aba_temas()),
                                       ("Papel de parede", "preferences-desktop-wallpaper", self.aba_fundo()),
                                       ("Cores e ícones", "preferences-desktop-color", self.aba_cores()),
-                                      ("Barra e janelas", "preferences-system-windows", self.aba_barra())):
+                                      ("Barra e janelas", "preferences-system-windows", self.aba_barra()),
+                                      ("Área de trabalho", "user-desktop", self.aba_mesa())):
             abas.addTab(QIcon.fromTheme(icone), nome)
             conteudo.setVisible(not paginas)
             paginas.append(conteudo)
             v.addWidget(conteudo)
+        self.abas_aparencia = abas
         abas.currentChanged.connect(lambda i: [p.setVisible(k == i) for k, p in enumerate(paginas)])
         v.addStretch()
         return w
@@ -843,8 +952,8 @@ class Janela(QWidget):
             b.setToolTip(nome)
             b.setAccessibleName(f"Cor de destaque: {nome}")
             b.setStyleSheet(f"QPushButton{{background:{cor};border:2px solid transparent;border-radius:18px}}"
-                            "QPushButton:checked{border:3px solid white;outline:none}"
-                            "QPushButton:focus,QPushButton:hover{border:2px solid white}")
+                            "QPushButton:checked{border:3px solid palette(window-text);outline:none}"
+                            "QPushButton:focus,QPushButton:hover{border:2px solid palette(window-text)}")
             b.toggled.connect(lambda sim, k=b: k.setText("✓" if sim else ""))
             b.setStyleSheet(b.styleSheet() + "QPushButton{color:white;font-weight:bold;font-size:16px}")
             b.setChecked(cor == atual)
@@ -897,6 +1006,52 @@ class Janela(QWidget):
             self.desmarcar(self.g_cor)
             disparar("distro-tema", "--cor", c.name())
 
+    def aba_mesa(self):
+        w, v = self.aba()
+        v.addWidget(QLabel("<b>Ícones na área de trabalho</b>"))
+        v.addWidget(fraco("Marque o que quer ver."))
+        v.addSpacing(6)
+        try:
+            tem = subprocess.run(["distro-icones", "listar"], capture_output=True, text=True, timeout=5).stdout.split()
+        except (OSError, subprocess.TimeoutExpired):
+            tem = []
+        for chave, nome, icone in (("computador", "Computador", "computer"), ("pasta", "Minha pasta", "user-home"), ("lixeira", "Lixeira", "user-trash"),
+                                   ("rede", "Rede", "folder-network"), ("configuracoes", "Configurações", "systemsettings"), ("central", "Central Arvelix", "distro-logo")):
+            c = QCheckBox(nome)
+            c.setIcon(QIcon.fromTheme(icone))
+            c.setIconSize(QSize(28, 28))
+            c.setChecked(chave in tem)
+            c.toggled.connect(lambda sim, k=chave: disparar("distro-icones", "por" if sim else "tirar", k))
+            v.addWidget(c)
+            v.addSpacing(4)
+        v.addSpacing(12)
+        v.addWidget(QLabel("<b>Atalhos de programas</b>"))
+        v.addWidget(fraco("Marque os que quer na área de trabalho. Para um arquivo ou pasta, clique nele com o botão direito e escolha "
+                          "<b>Criar atalho na área de trabalho</b>."))
+        busca = QLineEdit()
+        busca.setPlaceholderText("Procurar nos programas instalados…")
+        busca.setAccessibleName("Procurar nos programas instalados")
+        busca.setClearButtonEnabled(True)
+        lista = QListWidget()
+        lista.setObjectName("atalhos")
+        lista.setAccessibleName("Programas para pôr na área de trabalho")
+        lista.setIconSize(QSize(28, 28))
+        lista.setFixedHeight(300)
+        mesa = pasta_mesa()
+        ligados = {os.path.realpath(x) for x in mesa.iterdir() if x.is_symlink()} if mesa.is_dir() else set()
+        for nome, arq, icone in programas_do_menu():
+            i = QListWidgetItem(QIcon(icone) if icone.startswith("/") else QIcon.fromTheme(icone, QIcon.fromTheme("application-x-executable")), nome)
+            i.setData(Qt.ItemDataRole.UserRole, arq)
+            i.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsSelectable)
+            i.setCheckState(Qt.CheckState.Checked if os.path.realpath(arq) in ligados else Qt.CheckState.Unchecked)
+            lista.addItem(i)
+        lista.itemChanged.connect(lambda i: disparar("distro-icones", "atalho" if i.checkState() == Qt.CheckState.Checked else "sem-atalho",
+                                                     i.data(Qt.ItemDataRole.UserRole)))
+        busca.textChanged.connect(lambda t: [lista.item(k).setHidden(self.simples(t) not in self.simples(lista.item(k).text())) for k in range(lista.count())])
+        v.addWidget(busca)
+        v.addWidget(lista)
+        return w
+
     def aba_barra(self):
         w, v = self.aba()
         v.addWidget(QLabel("<b>Barra de tarefas</b>"))
@@ -929,7 +1084,7 @@ class Janela(QWidget):
                 b = QPushButton(nome)
                 b.setCheckable(True)
                 b.setChecked(chave == atual)
-                b.setMinimumWidth(100)
+                b.setMinimumWidth(80)
                 b.clicked.connect(lambda _=False, c=chave: acao(c))
                 g.addButton(b)
                 h.addWidget(b)
@@ -938,11 +1093,19 @@ class Janela(QWidget):
 
         v.addSpacing(4)
         opcoes("Tamanho da barra", (("pequena", "Pequena"), ("normal", "Normal"), ("grande", "Grande")), self.tamanho, lambda t: aplicar(tamanho=t))
+        estilos = [("padrao", "Padrão")] + [(f"arvelix-{x}", n) for x, n in (("vidro", "Vidro"), ("curvas", "Curvas"), ("neon", "Neon"), ("solido", "Sólido"), ("noite", "Noite"))
+                                            if Path("/usr/share/plasma/desktoptheme/arvelix-" + x).is_dir()]
+        if len(estilos) > 1:
+            opcoes("Estilo da barra e dos menus", estilos, self.preferencia("estilo") or "padrao", lambda x: disparar("distro-tema", "--estilo", x))
         v.addSpacing(10)
         v.addWidget(QLabel("<b>Janelas</b>"))
         r = subprocess.run(["kreadconfig6", "--file", "kwinrc", "--group", "org.kde.kdecoration2", "--key", "ButtonsOnLeft"], capture_output=True, text=True)
         opcoes("Botões de fechar e minimizar", (("direita", "À direita"), ("esquerda", "À esquerda")), "esquerda" if "X" in r.stdout else "direita",
                lambda x: disparar("distro-janelas", x))
+        bordas = [("padrao", "Padrão")] + [(x, n) for x, n in (("Arvelix", "Arvelix"), ("Arvelix-Pontos", "Pontos"), ("Arvelix-Fina", "Fina"), ("Arvelix-Neon", "Neon"))
+                                           if Path("/usr/share/aurorae/themes", x + "-claro").is_dir()]
+        if len(bordas) > 1:
+            opcoes("Bordas das janelas", bordas, self.preferencia("janela") or "padrao", lambda x: disparar("distro-tema", "--janela", x))
         v.addSpacing(10)
         b = QPushButton(QIcon.fromTheme("systemsettings"), "Mais opções de aparência")
         b.clicked.connect(lambda: disparar("systemsettings", "kcm_landingpage"))
@@ -982,12 +1145,27 @@ class Janela(QWidget):
     def instalados():
         try:
             r = subprocess.run(["flatpak", "list", "--app", "--columns=application"], capture_output=True, text=True, timeout=10)
-            return set(r.stdout.split())
+            tem = set(r.stdout.split())
         except (OSError, subprocess.TimeoutExpired):
-            return set()
+            tem = set()
+        try:
+            r = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Status} ${Package}\n"], capture_output=True, text=True, timeout=10)
+            tem |= {"deb:" + x[10:] for x in r.stdout.splitlines() if x.startswith("installed ")}
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return tem
 
-    def cartao_programa(self, prog):
+    @staticmethod
+    def da_central(ident):
+        """Programa do Debian que entrou pela Central: só esses ela remove."""
+        try:
+            return ident[4:] in Path("/var/lib/distro/programas-debian").read_text().split()
+        except OSError:
+            return False
+
+    def cartao_programa(self, prog, arquivo=""):
         ident, nome, desc = prog[:3]
+        self.nomes[ident] = nome
         q = QFrame()
         q.setObjectName("cartao")
         q.setMinimumHeight(84)
@@ -997,7 +1175,7 @@ class Janela(QWidget):
         h.setSpacing(12)
         i = QLabel()
         i.setFixedSize(48, 48)
-        Icones.por(i, ident, nome)
+        Icones.por(i, ident, nome, arquivo=arquivo)
         c = QVBoxLayout()
         c.setSpacing(2)
         c.addStretch()
@@ -1012,7 +1190,9 @@ class Janela(QWidget):
         mais.setAccessibleName(f"Mais opções de {nome}")
         mais.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         m = QMenu(mais)
-        m.addAction("Remover", lambda: self.remover(ident))
+        m.addAction("Pôr na área de trabalho", lambda: self.atalho_programa(ident))
+        tirar = m.addAction("Remover", lambda: self.remover(ident))
+        m.aboutToShow.connect(lambda: tirar.setVisible(not ident.startswith("deb:") or self.da_central(ident)))
         mais.setMenu(m)
         h.addWidget(i)
         h.addLayout(c, 1)
@@ -1029,21 +1209,35 @@ class Janela(QWidget):
             espera = any(i == ident for i, _ in self.fila)
             fazendo = self.agora == ident
             b.setText("Aguarde…" if fazendo else "Na fila" if espera else "Abrir" if tem else "Instalar")
-            b.setEnabled(not fazendo and not espera)
+            deb = ident.startswith("deb:")
+            if tem and deb and not self.abrir_deb.get(ident) and not fazendo and not espera:
+                b.setText("Instalado")
+            b.setEnabled(not fazendo and not espera and b.text() != "Instalado")
             b.setAccessibleName(f"{b.text()}: {nome}")
             b.setObjectName("" if tem else "principal")
             b.style().unpolish(b)
             b.style().polish(b)
-            mais.setVisible(tem and not fazendo and not espera)
+            mais.setVisible(tem and not fazendo and not espera and (not deb or bool(self.abrir_deb.get(ident)) or self.da_central(ident)))
 
     def nome_de(self, ident):
-        return next((x[1] for x in self.programas if x[0] == ident), ident)
+        return self.nomes.get(ident, ident.removeprefix("deb:"))
 
     def clicar_programa(self, ident):
         if ident in self.instalados_:
-            disparar("flatpak", "run", ident)
+            if ident.startswith("deb:"):
+                disparar("kioclient", "exec", "/usr/share/applications/" + self.abrir_deb[ident])
+            else:
+                disparar("flatpak", "run", ident)
         else:
             self.pedir(ident, "instalar")
+
+    def atalho_programa(self, ident):
+        arq = Path("/usr/share/applications", self.abrir_deb.get(ident) or "-") if ident.startswith("deb:") else \
+            Path("/var/lib/flatpak/exports/share/applications", ident + ".desktop")
+        if arq.exists():
+            disparar("distro-icones", "atalho", str(arq))
+        else:
+            QMessageBox.information(self, NOME, f"{self.nome_de(ident)} não tem ícone próprio no menu iniciar.")
 
     def remover(self, ident):
         r = QMessageBox.question(self, NOME, f"Remover {self.nome_de(ident)}? Os seus dados e ajustes dele continuam guardados.")
@@ -1067,14 +1261,20 @@ class Janela(QWidget):
         self.pintar(ident)
         cmd = ["flatpak", "install", "--system", "--noninteractive", "-y", "flathub", ident] if o_que == "instalar" else \
               ["flatpak", "uninstall", "--system", "--noninteractive", "-y", ident]
+        if ident.startswith("deb:"):
+            cmd = ["pkexec", "/usr/lib/distro/programa", o_que, ident[4:]]
 
         def fim(codigo):
             self.instalados_ = self.instalados()
             self.agora = None
-            if codigo:
+            if codigo and ident.startswith("deb:"):
+                texto = f"Não deu para {o_que} {nome}. " + ("A senha não foi confirmada." if codigo in (126, 127) else self.t_prog.ultima())
+            elif codigo:
                 texto = f"Não deu para {o_que} {nome}. " + ("Confira a internet e tente de novo." if o_que == "instalar" else "Abra os detalhes.")
             elif o_que == "remover":
                 texto = f"{nome} foi removido."
+            elif ident.startswith("deb:") and not self.abrir_deb.get(ident):
+                texto = f"{nome} está instalado."
             else:
                 texto = f"{nome} está pronto. Ele também já aparece no menu iniciar."
                 if ident == "com.valvesoftware.Steam":
@@ -1094,13 +1294,17 @@ class Janela(QWidget):
         v = QVBoxLayout(topo)
         v.setContentsMargins(34, 28, 34, 10)
         v.setSpacing(10)
-        v.addWidget(titulo("Programas", "Clique em Instalar e pronto. Eles vêm do Flathub e se atualizam pela loja."))
+        v.addWidget(titulo("Programas", "Clique em Instalar e pronto. A busca olha o Flathub inteiro e o repositório do Debian."))
         self.busca = QLineEdit()
         self.busca.setPlaceholderText("Procurar por nome ou pelo que você quer fazer: reunião, música, desenho…")
         self.busca.setAccessibleName("Procurar programas")
         self.busca.setClearButtonEnabled(True)
         self.busca.textChanged.connect(lambda _: self.filtrar())
-        self.busca.returnPressed.connect(self.abrir_loja)
+        # espera a pessoa parar de digitar antes de olhar o catálogo inteiro
+        self.pausa = QTimer(self, singleShot=True, interval=350)
+        self.pausa.timeout.connect(self.procurar_tudo)
+        self.busca.textChanged.connect(lambda _: self.pausa.start())
+        self.busca.returnPressed.connect(self.procurar_tudo)
         v.addWidget(self.busca)
         h = Fluxo()
         self.g_cat = QButtonGroup(self)
@@ -1123,7 +1327,15 @@ class Janela(QWidget):
         self.cartoes_prog = [(x, self.cartao_programa(x)) for x in self.programas]
         v.addLayout(self.g_prog)
         self.sem = fraco("")
+        self.sem.linkActivated.connect(lambda _: self.baixar_listas())
         v.addWidget(self.sem)
+        self.v_achados = QVBoxLayout()
+        self.v_achados.setSpacing(10)
+        v.addLayout(self.v_achados)
+        self.tecnicos = QCheckBox("Mostrar também pacotes técnicos do Debian (ferramentas de terminal, servidores, linguagens)")
+        self.tecnicos.toggled.connect(lambda _: self.procurar_tudo())
+        self.tecnicos.hide()
+        v.addWidget(self.tecnicos)
         self.b_loja = QPushButton(QIcon.fromTheme("plasmadiscover"), "")
         self.b_loja.clicked.connect(self.abrir_loja)
         v.addWidget(self.b_loja, 0, Qt.AlignmentFlag.AlignLeft)
@@ -1151,9 +1363,106 @@ class Janela(QWidget):
                 self.g_prog.addWidget(q, n // 2, n % 2)
                 n += 1
         termo = self.busca.text().strip()
-        self.sem.setVisible(not n)
-        self.sem.setText(f"Nada com “{html.escape(termo)}” nesta seleção. A loja completa tem milhares de programas.")
+        self.sem.setVisible(len(termo) > 1)
+        self.sem.setText("Procurando no Flathub e no Debian…")
+        self.tecnicos.setVisible(len(termo) > 1)
+        self.limpar_achados()
         self.b_loja.setText(f"Procurar “{termo}” na loja completa" if termo else "Abrir a loja completa")
+
+    def limpar_achados(self):
+        """Tira os resultados da busca anterior, sem deixar botões mortos na vitrine."""
+        for w in self.achados:
+            for ident in [i for i, usos in self.vitrine.items() if any(u[0].parent() is w for u in usos)]:
+                self.vitrine[ident] = [u for u in self.vitrine[ident] if u[0].parent() is not w]
+            self.v_achados.removeWidget(w)
+            w.hide()
+            w.deleteLater()
+        self.achados = []
+
+    def procurar_tudo(self):
+        """Procura no catálogo inteiro, que já está no computador: o que se digita não sai daqui."""
+        self.pausa.stop()
+        termo = self.busca.text().strip()
+        if self.p_busca:
+            self.p_busca.finished.disconnect()
+            self.p_busca.kill()
+            self.p_busca.waitForFinished(500)
+            self.p_busca.deleteLater()
+            self.p_busca = None
+        if len(termo) < 2:
+            return
+        pedidos = [[termo.lstrip("-")]]
+        if self.tecnicos.isChecked():
+            pedidos.append(["--tecnicos", termo.lstrip("-")])
+        dados = []
+
+        def rodar():
+            p = self.p_busca = QProcess(self)
+            p.finished.connect(chegou)
+            p.start("distro-procurar", pedidos[len(dados)])
+
+        def chegou(*_):
+            p, self.p_busca = self.p_busca, None
+            try:
+                dados.append(json.loads(bytes(p.readAllStandardOutput()) or b"{}"))
+            except ValueError:
+                dados.append({})
+            p.deleteLater()
+            if len(dados) < len(pedidos):
+                rodar()
+            else:
+                self.mostrar_achados(termo, *dados)
+        rodar()
+
+    def mostrar_achados(self, termo, dados, tecnicos=None):
+        self.limpar_achados()
+        da_lista = {x[0] for x in self.programas}
+        flathub = [x for x in dados.get("flathub", []) if x["id"] not in da_lista]
+        debian = dados.get("debian", [])
+        ja = {x["id"] for x in debian}
+        grupos = [("Flathub", "Costumam ser as versões mais novas.", flathub),
+                  ("Debian", "Ocupam menos espaço e pedem a sua senha. A versão pode ser mais antiga.", debian),
+                  ("Pacotes técnicos do Debian", "Para quem sabe o que procura. A maioria não aparece no menu iniciar.",
+                   [x for x in (tecnicos or {}).get("debian", []) if x["id"] not in ja])]
+        for nome, explica, itens in grupos:
+            if not itens:
+                continue
+            w = QWidget()
+            g = QGridLayout(w)
+            g.setContentsMargins(0, 8, 0, 0)
+            g.setSpacing(12)
+            g.setColumnStretch(0, 1)
+            g.setColumnStretch(1, 1)
+            g.addWidget(fraco(f"<b>{nome}</b> · {explica}"), 0, 0, 1, 2)
+            self.achados.append(w)
+            self.v_achados.addWidget(w)
+            for n, x in enumerate(itens):
+                if x.get("abrir"):
+                    self.abrir_deb[x["id"]] = os.path.basename(x["abrir"])
+                desc = x["desc"] + (" · verificado" if x.get("verificado") else "")
+                g.addWidget(self.cartao_programa((x["id"], x["nome"], desc), x.get("figura", "")), 1 + n // 2, n % 2)
+        avisos = []
+        if not self.achados and not any(not q.isHidden() for _, q in self.cartoes_prog):
+            avisos.append(f"Nenhum programa com “{html.escape(termo)}”." + ("" if self.tecnicos.isChecked() else " Se for uma ferramenta de terminal ou um servidor, marque a opção abaixo."))
+        faltam = dados.get("faltam", ["flathub", "debian"])
+        if faltam:
+            avisos.append("A lista completa " + " e ".join({"flathub": "do Flathub", "debian": "do Debian"}[f] for f in faltam) +
+                          " ainda não foi baixada. <a href='baixar'>Baixar agora</a>")
+        self.sem.setText(" ".join(avisos))
+        self.sem.setVisible(bool(avisos))
+
+    def baixar_listas(self):
+        if self.agora or self.fila:
+            return
+        self.agora = "listas"
+
+        def fim(codigo):
+            self.agora = None
+            self.t_prog.rotulo.setText("Não deu para baixar as listas. Confira a internet e tente de novo." if codigo else "Listas em dia.")
+            self.procurar_tudo()
+            self.proximo()
+        self.t_prog.rodar("Baixando as listas de programas…", ["sh", "-c", "a=0; flatpak update --system --appstream --noninteractive flathub || a=1; "
+                                                              "pkexec /usr/lib/distro/programa listas x1 || a=1; distro-procurar --atualizar; exit $a"], fim)
 
     def abrir_loja(self):
         termo = self.busca.text().strip()
@@ -2269,22 +2578,17 @@ def main():
     app = QApplication(sys.argv[:1])
     app.setApplicationName("distro-bem-vindo")
     app.setDesktopFileName("distro-bem-vindo")
-    # estilo próprio e estável: trocar o tema do sistema não mexe na Central
-    app.setStyle("Fusion")
-    if Path("/usr/share/icons/breeze-dark").is_dir():
-        QIcon.setThemeName("breeze-dark")
-    cores = QPalette(QColor("#1b2f5c"), QColor("#0a1430"))
-    cores.setColor(QPalette.ColorRole.Link, QColor("#5fd4e0"))
-    cores.setColor(QPalette.ColorRole.PlaceholderText, QColor("#8fa2c4"))
-    app.setPalette(cores)
-    app.setStyleSheet(ESTILO)
+    vestir(app)
     exe = None
     if "--windows" in arg:
         resto = arg[arg.index("--windows") + 1:]
         exe = resto[0] if resto else ""
     if primeira and not PENDRIVE:
         Janela.lembrar(False)   # abre sozinho só na primeira vez
-    j = Janela(exe, next((a[2:] for a in arg if a in ("--empresa", "--programas", "--sites", "--aparencia", "--manutencao", "--trazer", "--ajuda")), "inicio"))
+    j = Janela(exe, next((a[2:] for a in arg if a[2:] in ("programas", "sites", "aparencia", "manutencao", "windows", "trazer", "empresa", "ajuda")), "inicio"))
+    if "--mesa" in arg:
+        j.ir("aparencia")
+        j.abas_aparencia.setCurrentIndex(j.abas_aparencia.count() - 1)
     j.show()
     return app.exec()
 
