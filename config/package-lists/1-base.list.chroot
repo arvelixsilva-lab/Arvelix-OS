@@ -9,7 +9,7 @@ btrfs-progs timeshift inotify-tools dosfstools e2fsprogs ntfs-3g exfatprogs cryp
 intel-microcode amd64-microcode firmware-linux firmware-linux-nonfree firmware-misc-nonfree
 firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211 firmware-mediatek firmware-sof-signed
 nvidia-detect mesa-vulkan-drivers va-driver-all intel-media-va-driver
-bluez fwupd power-profiles-daemon systemd-zram-generator
+bluez fwupd power-profiles-daemon systemd-zram-generator earlyoom
 # Sistema
 sudo pkexec polkitd locales console-setup keyboard-configuration network-manager wpasupplicant
 systemd-timesyncd unattended-upgrades apt-listchanges ca-certificates curl wget
