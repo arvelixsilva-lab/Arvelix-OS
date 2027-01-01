@@ -783,11 +783,13 @@ class Janela(QWidget):
         for nome, icone, conteudo in (("Temas", "preferences-desktop-theme-global", self.aba_temas()),
                                       ("Papel de parede", "preferences-desktop-wallpaper", self.aba_fundo()),
                                       ("Cores e ícones", "preferences-desktop-color", self.aba_cores()),
-                                      ("Barra e janelas", "preferences-system-windows", self.aba_barra())):
+                                      ("Barra e janelas", "preferences-system-windows", self.aba_barra()),
+                                      ("Área de trabalho", "user-desktop", self.aba_mesa())):
             abas.addTab(QIcon.fromTheme(icone), nome)
             conteudo.setVisible(not paginas)
             paginas.append(conteudo)
             v.addWidget(conteudo)
+        self.abas_aparencia = abas
         abas.currentChanged.connect(lambda i: [p.setVisible(k == i) for k, p in enumerate(paginas)])
         v.addStretch()
         return w
@@ -972,6 +974,26 @@ class Janela(QWidget):
         if c.isValid():
             self.desmarcar(self.g_cor)
             disparar("distro-tema", "--cor", c.name())
+
+    def aba_mesa(self):
+        w, v = self.aba()
+        v.addWidget(QLabel("<b>Ícones na área de trabalho</b>"))
+        v.addWidget(fraco("Marque o que quer ver. Para criar atalho de um programa, clique nele com o botão direito no menu iniciar."))
+        v.addSpacing(6)
+        try:
+            tem = subprocess.run(["distro-icones", "listar"], capture_output=True, text=True, timeout=5).stdout.split()
+        except (OSError, subprocess.TimeoutExpired):
+            tem = []
+        for chave, nome, icone in (("computador", "Computador", "computer"), ("pasta", "Minha pasta", "user-home"), ("lixeira", "Lixeira", "user-trash"),
+                                   ("rede", "Rede", "folder-network"), ("configuracoes", "Configurações", "systemsettings"), ("central", "Central Arvelix", "distro-logo")):
+            c = QCheckBox(nome)
+            c.setIcon(QIcon.fromTheme(icone))
+            c.setIconSize(QSize(28, 28))
+            c.setChecked(chave in tem)
+            c.toggled.connect(lambda sim, k=chave: disparar("distro-icones", "por" if sim else "tirar", k))
+            v.addWidget(c)
+            v.addSpacing(4)
+        return w
 
     def aba_barra(self):
         w, v = self.aba()
@@ -2497,6 +2519,9 @@ def main():
     if primeira and not PENDRIVE:
         Janela.lembrar(False)   # abre sozinho só na primeira vez
     j = Janela(exe, next((a[2:] for a in arg if a[2:] in ("programas", "sites", "aparencia", "manutencao", "windows", "trazer", "empresa", "ajuda")), "inicio"))
+    if "--mesa" in arg:
+        j.ir("aparencia")
+        j.abas_aparencia.setCurrentIndex(j.abas_aparencia.count() - 1)
     j.show()
     return app.exec()
 

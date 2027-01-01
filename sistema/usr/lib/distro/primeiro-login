@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""No primeiro acesso de cada usuário, aplica o tema e cria os sites escolhidos pela empresa. Depois, a escolha é dele."""
+"""No primeiro acesso de cada usuário, põe a Lixeira na área de trabalho, aplica o tema e cria os sites escolhidos pela empresa. Depois, a escolha é dele."""
 import json
 import os
 import subprocess
@@ -10,7 +10,23 @@ CONF = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 FEITOS = CONF / "arvelix-sites-da-empresa"
 
 
+def lixeira():
+    """Como no Windows, conta nova já vem com a Lixeira. Quem já usava o sistema, ou tirou o ícone, não o recebe de volta."""
+    visto = CONF / "arvelix-icones"
+    if visto.exists():
+        return
+    try:
+        nova = time.time() - (Path.home() / ".bash_logout").stat().st_ctime < 86400
+        CONF.mkdir(parents=True, exist_ok=True)
+        visto.touch()
+    except OSError:
+        return
+    if nova:
+        subprocess.run(["distro-icones", "por", "lixeira"])
+
+
 def main():
+    lixeira()
     try:
         tema = Path("/etc/distro/tema-padrao").read_text().split()
     except OSError:

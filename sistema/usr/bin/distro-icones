@@ -1,0 +1,25 @@
+#!/bin/sh
+# Ícones da área de trabalho, como no Windows:  distro-icones listar | por NOME | tirar NOME
+# NOME: computador pasta lixeira rede configuracoes central
+M=$(xdg-user-dir DESKTOP 2>/dev/null); [ -n "$M" ] && [ "$M" != "$HOME" ] || M="$HOME/Desktop"
+NOMES="computador pasta lixeira rede configuracoes central"
+uso() { sed -n '2,3s/^# //p' "$0" >&2; exit 2; }
+arq() { echo "$M/arvelix-$1.desktop"; }
+
+case "$1" in
+    listar) for n in $NOMES; do [ ! -e "$(arq "$n")" ] || echo "$n"; done; exit 0 ;;
+    por|tirar) case " $NOMES " in *" ${2:-/} "*) ;; *) uso ;; esac ;;
+    *) uso ;;
+esac
+if [ "$1" = tirar ]; then rm -f "$(arq "$2")"; exit 0; fi
+mkdir -p "$M" || exit 1
+link() { printf '[Desktop Entry]\nType=Link\nName=%s\nIcon=%s\nURL[$e]=%s\n' "$1" "$2" "$3"; }
+prog() { printf '[Desktop Entry]\nType=Application\nName=%s\nIcon=%s\nExec=%s\n' "$1" "$2" "$3"; }
+case "$2" in
+    computador) link "Computador" computer "file:///" ;;
+    pasta) link "Minha pasta" user-home "file://\$HOME" ;;
+    lixeira) link "Lixeira" user-trash-full "trash:/"; echo "EmptyIcon=user-trash" ;;
+    rede) link "Rede" folder-network "remote:/" ;;
+    configuracoes) prog "Configurações" systemsettings systemsettings ;;
+    central) prog "Central Arvelix" distro-logo distro-bem-vindo ;;
+esac > "$(arq "$2").novo" && chmod 755 "$(arq "$2").novo" && mv "$(arq "$2").novo" "$(arq "$2")"
