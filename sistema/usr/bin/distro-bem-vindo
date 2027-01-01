@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Central Arvelix: situação do sistema, vitrine de programas, aparência, manutenção e conexão à empresa."""
+import hashlib
 import html
 import json
 import os
@@ -9,10 +10,11 @@ import shutil
 import subprocess
 import sys
 import time
+import threading
 import unicodedata
 from pathlib import Path
 
-from PyQt6.QtCore import QPoint, QPointF, QProcess, QProcessEnvironment, QRect, QSize, Qt, QTimer, QUrl
+from PyQt6.QtCore import QPoint, QPointF, QProcess, QProcessEnvironment, QRect, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPalette, QPixmap
 from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
@@ -461,6 +463,170 @@ class Tarefa(QWidget):
     def ultima(self):
         linhas = self.log.toPlainText().strip().splitlines()
         return linhas[-1] if linhas else ""
+
+
+def examinar_deb(arq):
+    """O que é o pacote e se dá para instalar: dicionário com nome, versão, avisos, motivo (não dá) e se já está instalado."""
+    d = {"arquivo": str(arq), "avisos": [], "motivo": "", "nome": Path(arq).name, "versao": "", "desc": "", "extras": [], "sha": "", "instalado": "", "abrir": ""}
+
+    def saida(*cmd):
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=60, env={**os.environ, "LC_ALL": "C.UTF-8"})
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return subprocess.CompletedProcess(cmd, 1, "", str(e))
+    r = saida("dpkg-deb", "-f", str(arq), "Package", "Version", "Architecture", "Description", "Maintainer")
+    campos = dict(x.split(": ", 1) for x in r.stdout.splitlines() if ": " in x and not x.startswith(" "))
+    if r.returncode or "Package" not in campos:
+        d["motivo"] = "O arquivo está incompleto ou não é um pacote .deb. Baixe de novo, pelo site oficial do programa."
+        return d
+    with open(arq, "rb") as f:
+        d["sha"] = hashlib.file_digest(f, "sha256").hexdigest()
+    pacote, arquitetura = campos["Package"], campos.get("Architecture", "all")
+    d.update(nome=pacote, versao=campos.get("Version", ""), desc=campos.get("Description", ""), de=campos.get("Maintainer", ""))
+    conteudo = saida("dpkg-deb", "-c", str(arq)).stdout
+    lancador = re.search(r"/usr/share/applications/([^/\s]+\.desktop)$", conteudo, re.M)
+    d["abrir"] = lancador.group(1) if lancador else ""
+    daqui = saida("dpkg", "--print-architecture").stdout.strip()
+    if arquitetura not in ("all", daqui):
+        nomes = {"arm64": "processadores ARM", "armhf": "processadores ARM", "i386": "computadores de 32 bits", "amd64": "computadores de 64 bits"}
+        d["motivo"] = f"Este pacote foi feito para {nomes.get(arquitetura, arquitetura)}. No site do programa, baixe a versão {'amd64, também chamada de x86_64' if daqui == 'amd64' else daqui}."
+        return d
+    ja = saida("dpkg-query", "-W", "-f", "${db:Status-Status} ${Version}", pacote).stdout
+    if ja.startswith("installed "):
+        d["instalado"] = ja[10:]
+        if saida("dpkg", "--compare-versions", d["versao"], "lt", d["instalado"]).returncode == 0:
+            d["motivo"] = f"Você já tem uma versão mais nova deste programa: {d['instalado']}."
+            return d
+    r = saida("apt-get", "-s", "--reinstall", "install", str(Path(arq).resolve()))
+    tudo = r.stdout + r.stderr
+    if r.returncode:
+        faltam = sorted(set(re.findall(r"(?:Depends|PreDepends): (\S+)[^\n]*(?:but|not installable)", tudo)))
+        if faltam:
+            d["motivo"] = ("Ele precisa de peças que o Debian 13 não tem: " + ", ".join(faltam[:5]) + (" e outras" if len(faltam) > 5 else "") +
+                           ". Costuma ser pacote feito para outra versão do Debian ou do Ubuntu. Procure no site a versão para Debian 13, ou veja se o programa está na loja.")
+        elif "dpkg was interrupted" in tudo:
+            d["motivo"] = "Uma instalação anterior ficou pela metade. Abra a Central, vá em Ajuda e gere o relatório para o suporte."
+        else:
+            d["motivo"] = "O Debian recusou o pacote: " + ((tudo.strip().splitlines() or ["sem explicação"])[-1])
+        return d
+    sai = re.findall(r"^Remv (\S+)", r.stdout, re.M)
+    if sai:
+        d["motivo"] = "Para instalar, o sistema teria de remover: " + ", ".join(sai[:6]) + ". Por segurança, ele não é instalado."
+        return d
+    if re.search(r"^Inst \S+-dkms ", r.stdout, re.M):
+        try:
+            seguro = Path("/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c").read_bytes()[-1] == 1
+        except (OSError, IndexError):
+            seguro = False
+        d["avisos"].append("Este programa traz um driver, que é montado para o seu computador: pode levar alguns minutos. Reinicie quando terminar." +
+                           (" O Secure Boot está ligado e vai impedir esse driver de carregar; desligue-o na BIOS para usar o programa." if seguro else ""))
+    d["extras"] = [x for x in re.findall(r"^Inst (\S+)", r.stdout, re.M) if x != pacote]
+    if re.search(r"https?://", saida("apt-cache", "policy", pacote).stdout):
+        d["avisos"].append("Este programa também está no repositório do Debian. Por lá ele se atualiza sozinho: procure pelo nome na Central, em Programas.")
+    return d
+
+
+class InstalarPacote(QWidget):
+    """Janela que abre com dois cliques num .deb."""
+    pronto = pyqtSignal(dict)
+
+    def __init__(self, arq):
+        super().__init__()
+        self.setObjectName("janela")
+        self.setWindowTitle("Instalar pacote")
+        self.setWindowIcon(QIcon.fromTheme("package-x-generic"))
+        self.setFixedWidth(620)
+        self.dados = {}
+        v = QVBoxLayout(self)
+        v.setContentsMargins(28, 24, 28, 22)
+        v.setSpacing(12)
+        h = QHBoxLayout()
+        h.setSpacing(16)
+        i = QLabel()
+        i.setPixmap(QIcon.fromTheme("package-x-generic").pixmap(56, 56))
+        h.addWidget(i, 0, Qt.AlignmentFlag.AlignTop)
+        self.topo = QLabel(f"<h3>{html.escape(Path(arq).name)}</h3>Examinando o pacote…")
+        self.corpo = QLabel()
+        for r in (self.topo, self.corpo):
+            r.setTextFormat(Qt.TextFormat.RichText)
+            r.setWordWrap(True)
+            r.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        h.addWidget(self.topo, 1)
+        v.addLayout(h)
+        v.addWidget(self.corpo)
+        self.tarefa = Tarefa()
+        v.addWidget(self.tarefa)
+        h = QHBoxLayout()
+        h.addStretch()
+        self.b_sair = QPushButton("Cancelar")
+        self.b_sair.clicked.connect(self.close)
+        self.b_sim = QPushButton("Instalar")
+        self.b_sim.setObjectName("principal")
+        self.b_sim.setEnabled(False)
+        self.b_sim.clicked.connect(self.instalar)
+        h.addWidget(self.b_sair)
+        h.addWidget(self.b_sim)
+        v.addLayout(h)
+        self.pronto.connect(self.mostrar)
+        threading.Thread(target=lambda: self.pronto.emit(examinar_deb(arq)), daemon=True).start()
+
+    def mostrar(self, d):
+        self.dados = d
+        e = html.escape
+        self.topo.setText(f"<h3>{e(d['nome'])}</h3>{e(d['desc'])}" + (f"<br>Versão {e(d['versao'])}" if d["versao"] else ""))
+        partes = []
+        if d["motivo"]:
+            partes.append("<b>Não dá para instalar este pacote.</b><br>" + e(d["motivo"]))
+            self.b_sair.setText("Fechar")
+            self.b_sim.hide()
+        else:
+            if d["instalado"]:
+                partes.append(f"Já instalado: versão {e(d['instalado'])}. " + ("Instalar de novo conserta arquivos perdidos." if d["instalado"] == d["versao"] else "Este arquivo atualiza."))
+            if d["extras"]:
+                n = len(d["extras"])
+                partes.append(f"Vêm junto {n} pacotes do Debian de que ele precisa." if n > 1 else "Vem junto 1 pacote do Debian de que ele precisa.")
+            partes += [e(x) for x in d["avisos"]]
+            partes.append("<b>Você confia em quem fez este arquivo?</b> Um pacote baixado tem poder total sobre o computador durante a instalação. "
+                          "Instale só o que veio do site oficial do programa." + (f"<br>Feito por: {e(d['de'])}, segundo o próprio pacote." if d.get("de") else ""))
+            self.b_sim.setText("Instalar de novo" if d["instalado"] == d["versao"] else "Atualizar" if d["instalado"] else "Instalar")
+            self.b_sim.setEnabled(True)
+        self.corpo.setText("<br><br>".join(partes))
+        self.adjustSize()
+
+    def instalar(self):
+        for b in (self.b_sim, self.b_sair):
+            b.setEnabled(False)
+
+        def fim(codigo):
+            self.b_sair.setEnabled(True)
+            self.b_sair.setText("Fechar")
+            if codigo in (126, 127):
+                self.tarefa.rotulo.setText("A senha não foi confirmada. Nada foi instalado.")
+                self.b_sim.setEnabled(True)
+            elif codigo:
+                self.tarefa.rotulo.setText("Não deu para instalar. " + self.tarefa.ultima())
+            else:
+                self.corpo.setText("")
+                self.tarefa.rotulo.setText(f"{self.dados['nome']} está instalado." + (" Ele já aparece no menu iniciar." if self.dados["abrir"] else ""))
+                self.b_sim.hide()
+                if self.dados["abrir"]:
+                    self.b_sim.clicked.disconnect()
+                    self.b_sim.clicked.connect(self.abrir)
+                    self.b_sim.setText("Abrir")
+                    self.b_sim.setEnabled(True)
+                    self.b_sim.show()
+            self.adjustSize()
+        self.tarefa.rodar("Instalando…", ["pkexec", "/usr/lib/distro/pacote-local", str(Path(self.dados["arquivo"]).resolve()), self.dados["sha"]], fim)
+        self.adjustSize()
+
+    def abrir(self):
+        disparar("kioclient", "exec", "/usr/share/applications/" + self.dados["abrir"])
+        self.close()
+
+    def closeEvent(self, e):
+        # fechar no meio da instalação deixaria o sistema pela metade
+        if self.tarefa.proc and self.tarefa.proc.state() != QProcess.ProcessState.NotRunning:
+            e.ignore()
 
 
 class Janela(QWidget):
@@ -2585,6 +2751,10 @@ def main():
     app.setApplicationName("distro-bem-vindo")
     app.setDesktopFileName("distro-bem-vindo")
     vestir(app)
+    if "--deb" in arg and arg.index("--deb") + 1 < len(arg):
+        p = InstalarPacote(arg[arg.index("--deb") + 1])
+        p.show()
+        return app.exec()
     exe = None
     if "--windows" in arg:
         resto = arg[arg.index("--windows") + 1:]

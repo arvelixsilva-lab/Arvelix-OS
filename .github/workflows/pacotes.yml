@@ -29,7 +29,7 @@ jobs:
       - name: Conferir os scripts
         run: |
           git config --global --add safe.directory "$PWD"
-          shellcheck -S warning -e SC2044,SC2054 .github/*.sh construir.sh montar-arquivos.sh auto/* config/hooks/normal/* marca/fotos/*.sh sistema/usr/bin/distro-tema sistema/usr/bin/distro-icones sistema/usr/bin/distro-janelas sistema/usr/bin/distro-barra sistema/usr/lib/distro/programa pacotes/*.sh pacotes/*/p*inst pacotes/*/postrm
+          shellcheck -S warning -e SC2044,SC2054 .github/*.sh construir.sh montar-arquivos.sh auto/* config/hooks/normal/* marca/fotos/*.sh sistema/usr/bin/distro-tema sistema/usr/bin/distro-icones sistema/usr/bin/distro-janelas sistema/usr/bin/distro-barra sistema/usr/lib/distro/programa sistema/usr/lib/distro/pacote-local pacotes/*.sh pacotes/*/p*inst pacotes/*/postrm
           python3 -m py_compile sistema/usr/bin/distro-atalhos sistema/usr/bin/distro-bem-vindo sistema/usr/bin/distro-site sistema/usr/bin/distro-procurar sistema/usr/bin/distro-ajuda sistema/usr/bin/distro-windows sistema/usr/lib/distro/empresa sistema/usr/lib/distro/pastas-da-rede sistema/usr/lib/distro/primeiro-login
           for f in sistema/etc/calamares/settings.conf sistema/etc/calamares/modules/*.conf; do python3 -c "import sys,yaml; yaml.safe_load(open(sys.argv[1]))" "$f"; done
       - uses: actions/cache@v5
@@ -78,6 +78,21 @@ jobs:
           for p in kwin-*.deb; do dpkg-deb -c "$p" | grep -o 'plugins/.*aurorae.*\.so$' | sed "s/^/${p%%_*}: /" || true; done | tee aurorae.txt
           grep -q 'kdecoration3/org.kde.kwin.aurorae.so' aurorae.txt
           apt-get install -s -qq apt-config-icons >/dev/null
+      - name: Instalar pacotes .deb baixados
+        shell: bash
+        run: |
+          .github/fazer-debs.sh /tmp/debs
+          i() { /usr/lib/distro/pacote-local "/tmp/debs/$1" "$(sha256sum "/tmp/debs/$1" | cut -d' ' -f1)" > /tmp/i.log 2>&1 && r=0 || r=$?; echo "$1: $r (esperado $2), $(tail -1 /tmp/i.log)"; [ $r = $2 ] || { cat /tmp/i.log; exit 1; }; }
+          i "bom programa.deb" 0; dpkg -s sl teste-bom > /dev/null
+          i falha.deb 6; i outra-versao.deb 4; i briga.deb 5; i cortado.deb 3
+          [ -z "$(dpkg --audit)" ]; apt-get check > /dev/null
+          /usr/lib/distro/programa remover teste-bom > /dev/null
+      - name: TEMPORARIO Iriun
+        shell: bash
+        run: |
+          wget -q -O /tmp/iriun.deb https://iriun.com/iriunwebcam-2.9.4.deb; ls -la /tmp/iriun.deb; dpkg-deb -I /tmp/iriun.deb; dpkg-deb -c /tmp/iriun.deb; dpkg-deb -e /tmp/iriun.deb /tmp/ctl; tail -n 30 /tmp/ctl/p* || true
+          apt-get -s install /tmp/iriun.deb | grep -E '^(Inst|Remv)' | wc -l
+          /usr/lib/distro/pacote-local /tmp/iriun.deb "$(sha256sum /tmp/iriun.deb | cut -d' ' -f1)" > /tmp/i.log 2>&1 && echo INSTALOU || echo "FALHOU $?"; tail -25 /tmp/i.log; dkms status || true; ldd /usr/local/bin/iriunwebcam /usr/bin/iriunwebcam 2>/dev/null | grep 'not found' || echo "bibliotecas ok"
       - name: Divisão de tela e atalhos no KWin do Debian 13
         run: |
           apt-get install -y -qq --no-install-recommends kwin-wayland kcalc dbus libglib2.0-bin qt6-wayland qml6-module-org-kde-kirigami > /tmp/i.log 2>&1 || { tail -20 /tmp/i.log; exit 1; }
