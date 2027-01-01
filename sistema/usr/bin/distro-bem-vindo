@@ -4,6 +4,7 @@ import html
 import json
 import os
 import pwd
+import re
 import shutil
 import subprocess
 import sys
@@ -48,9 +49,11 @@ def ler_programas():
     return [tuple(x.split("|")) for x in linhas if x.count("|") == 4 and not x.startswith("#")]
 
 
-# A Central tem visual próprio, escuro, igual ao do instalador: não muda com o tema escolhido.
+# Visual próprio, igual ao do instalador. Este é o escuro; o claro sai dele, trocando as cores pela tabela CLARO.
 ESTILO = """
 * { color: #e8eefb; }
+QWidget#lado, QWidget#lado QWidget { background: #070f26; }
+QWidget#faixa QLabel { color: #e8eefc; }
 QWidget#janela, QScrollArea, QWidget#folha, QStackedWidget, QWidget#fixo { background: #0a1430; }
 QMessageBox, QDialog { background: #101d40; }
 QListWidget { background: #070f26; border: none; padding: 6px; outline: none; }
@@ -78,6 +81,7 @@ QCheckBox::indicator:checked { background: #1a7f95; border-color: @COR_REALCE@; 
 QCheckBox:focus { text-decoration: underline; }
 QToolButton { background: #111e42; border: 1px solid #243d6b; border-radius: 12px; padding: 6px; }
 QToolButton:hover { background: #182a58; }
+QToolButton#modo { padding: 5px 10px; border-radius: 9px; }
 QToolButton:checked { background: #17456b; border: 2px solid @COR_REALCE@; }
 QToolButton::menu-indicator { image: none; }
 QLineEdit, QPlainTextEdit { background: #0d1a3a; border: 1px solid #35558c; border-radius: 9px; padding: 7px 10px; selection-background-color: #1a7f95; }
@@ -88,8 +92,8 @@ QMenu { background: #14234a; border: 1px solid #35558c; padding: 5px; }
 QMenu::item { padding: 6px 18px; border-radius: 6px; }
 QMenu::item:selected { background: #1a7f95; }
 QTabBar::tab { background: transparent; color: #a7b7d4; padding: 9px 14px; border-bottom: 3px solid transparent; }
-QTabBar::tab:hover { color: white; }
-QTabBar::tab:selected { color: white; border-bottom-color: @COR_REALCE@; }
+QTabBar::tab:hover { color: #e8eefb; }
+QTabBar::tab:selected { color: #e8eefb; border-bottom-color: @COR_REALCE@; }
 QTabBar::tab:focus { background: #14234a; }
 QProgressBar { background: #16233f; border: none; border-radius: 4px; max-height: 8px; }
 QProgressBar::chunk { background: @COR_REALCE@; border-radius: 4px; }
@@ -99,6 +103,41 @@ QScrollBar::handle:vertical:hover { background: #3a5b92; }
 QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page { background: none; height: 0; }
 QToolTip { background: #14234a; border: 1px solid #35558c; }
 """
+
+CLARO = {"#e8eefb": "#16233f", "#0a1430": "#f3f6fb", "#101d40": "#ffffff", "#070f26": "#e4ebf5", "#c3d0e8": "#33435f", "#14234a": "#d8e2f0", "#1a7f95": "#14748a",
+         "#111e42": "#ffffff", "#243d6b": "#cbd7e8", "#35609c": "#8fb0d8", "#a7b7d4": "#51617d", "#1b2f5c": "#e6edf7", "#35558c": "#a9bbd6", "#26417a": "#d5e1f2",
+         "#2aa3b5": "#14748a", "#2092aa": "#1a889f", "#16233f": "#e6ebf3", "#24365a": "#d5deea", "#7f91b3": "#6f7f99", "#182a58": "#eaf2fb", "#17456b": "#d3ebf0",
+         "#0d1a3a": "#ffffff", "#2b4470": "#b5c4da", "#3a5b92": "#93a9c9", "#7f9bcb": "#7088b0", "@COR_REALCE@": "#0f7f8f"}
+MODO_CENTRAL = MARCA.parent / "central-arvelix"
+
+
+def modo_central():
+    """escura, clara ou sistema"""
+    try:
+        m = MODO_CENTRAL.read_text().strip()
+    except OSError:
+        m = ""
+    return m if m in ("clara", "sistema") else "escura"
+
+
+def vestir(app):
+    """Aplica as cores da Central. O estilo é próprio e estável: trocar o tema do sistema não a desmonta."""
+    m = modo_central()
+    if m == "sistema":
+        m = "clara" if Janela.tema_atual().endswith("claro") else "escura"
+    clara = m == "clara"
+    app.setStyle("Fusion")
+    pasta = "breeze" if clara else "breeze-dark"
+    if Path("/usr/share/icons", pasta).is_dir():
+        QIcon.setThemeName(pasta)
+
+    def cor(c):
+        return CLARO.get(c, c) if clara else c
+    cores = QPalette(QColor(cor("#1b2f5c")), QColor(cor("#0a1430")))
+    cores.setColor(QPalette.ColorRole.Link, QColor("#0f6f86" if clara else "#5fd4e0"))
+    cores.setColor(QPalette.ColorRole.PlaceholderText, QColor("#66758f" if clara else "#8fa2c4"))
+    app.setPalette(cores)
+    app.setStyleSheet(re.sub("|".join(map(re.escape, CLARO)), lambda x: cor(x.group(0)), ESTILO))
 
 
 class Icones:
@@ -157,6 +196,7 @@ class Faixa(QWidget):
 
     def __init__(self):
         super().__init__()
+        self.setObjectName("faixa")
         self.arte = QPixmap("/usr/share/distro/faixa.jpg")
         self.setMinimumHeight(210)
 
@@ -398,7 +438,7 @@ class Janela(QWidget):
         raiz.setSpacing(0)
         lado = QWidget()
         lado.setFixedWidth(228)
-        lado.setStyleSheet("background: #070f26")
+        lado.setObjectName("lado")
         vl = QVBoxLayout(lado)
         vl.setContentsMargins(0, 16, 0, 12)
         h = QHBoxLayout()
@@ -415,6 +455,22 @@ class Janela(QWidget):
         self.menu.setIconSize(QSize(22, 22))
         self.menu.setAccessibleName("Páginas")
         vl.addWidget(self.menu, 1)
+        m = QToolButton()
+        m.setObjectName("modo")
+        m.setText({"escura": "Central escura", "clara": "Central clara", "sistema": "Igual ao sistema"}[modo_central()])
+        m.setAccessibleName(f"Modo da Central: {m.text()}")
+        m.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        opcoes = QMenu(m)
+        for chave, rotulo in (("escura", "Escura"), ("clara", "Clara"), ("sistema", "Igual ao sistema")):
+            x = opcoes.addAction(rotulo, lambda c=chave: self.mudar_modo_central(c))
+            x.setCheckable(True)
+            x.setChecked(chave == modo_central())
+        m.setMenu(opcoes)
+        h = QHBoxLayout()
+        h.setContentsMargins(18, 0, 10, 8)
+        h.addWidget(m)
+        h.addStretch()
+        vl.addLayout(h)
         versao = fraco(f"{NOME} {VERSAO}<br>build {self.build()}")
         versao.setContentsMargins(20, 0, 10, 0)
         vl.addWidget(versao)
@@ -464,6 +520,17 @@ class Janela(QWidget):
             rodape.layout().setContentsMargins(34, 10, 34, 14)
             g.addWidget(rodape)
         self.paginas.addWidget(fora)
+
+    def mudar_modo_central(self, modo):
+        """Guarda a escolha e reabre a Central na mesma página."""
+        if any(p.state() != QProcess.ProcessState.NotRunning for p in self.findChildren(QProcess)):
+            QMessageBox.information(self, NOME, "Espere terminar o que está em andamento e troque o modo depois.")
+            return
+        MODO_CENTRAL.parent.mkdir(parents=True, exist_ok=True)
+        MODO_CENTRAL.write_text(modo + "\n")
+        pagina = next(k for k, i in self.indice.items() if i == self.paginas.currentIndex())
+        disparar(sys.argv[0], "--" + pagina)
+        self.close()
 
     def ir(self, chave):
         self.menu.setCurrentRow(self.indice[chave])
@@ -843,8 +910,8 @@ class Janela(QWidget):
             b.setToolTip(nome)
             b.setAccessibleName(f"Cor de destaque: {nome}")
             b.setStyleSheet(f"QPushButton{{background:{cor};border:2px solid transparent;border-radius:18px}}"
-                            "QPushButton:checked{border:3px solid white;outline:none}"
-                            "QPushButton:focus,QPushButton:hover{border:2px solid white}")
+                            "QPushButton:checked{border:3px solid palette(window-text);outline:none}"
+                            "QPushButton:focus,QPushButton:hover{border:2px solid palette(window-text)}")
             b.toggled.connect(lambda sim, k=b: k.setText("✓" if sim else ""))
             b.setStyleSheet(b.styleSheet() + "QPushButton{color:white;font-weight:bold;font-size:16px}")
             b.setChecked(cor == atual)
@@ -2269,22 +2336,14 @@ def main():
     app = QApplication(sys.argv[:1])
     app.setApplicationName("distro-bem-vindo")
     app.setDesktopFileName("distro-bem-vindo")
-    # estilo próprio e estável: trocar o tema do sistema não mexe na Central
-    app.setStyle("Fusion")
-    if Path("/usr/share/icons/breeze-dark").is_dir():
-        QIcon.setThemeName("breeze-dark")
-    cores = QPalette(QColor("#1b2f5c"), QColor("#0a1430"))
-    cores.setColor(QPalette.ColorRole.Link, QColor("#5fd4e0"))
-    cores.setColor(QPalette.ColorRole.PlaceholderText, QColor("#8fa2c4"))
-    app.setPalette(cores)
-    app.setStyleSheet(ESTILO)
+    vestir(app)
     exe = None
     if "--windows" in arg:
         resto = arg[arg.index("--windows") + 1:]
         exe = resto[0] if resto else ""
     if primeira and not PENDRIVE:
         Janela.lembrar(False)   # abre sozinho só na primeira vez
-    j = Janela(exe, next((a[2:] for a in arg if a in ("--empresa", "--programas", "--sites", "--aparencia", "--manutencao", "--trazer", "--ajuda")), "inicio"))
+    j = Janela(exe, next((a[2:] for a in arg if a[2:] in ("programas", "sites", "aparencia", "manutencao", "windows", "trazer", "empresa", "ajuda")), "inicio"))
     j.show()
     return app.exec()
 
