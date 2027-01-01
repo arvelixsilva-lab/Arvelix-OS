@@ -14,7 +14,7 @@ from pathlib import Path
 from PyQt6.QtCore import QPoint, QProcess, QProcessEnvironment, QRect, QSize, Qt, QTimer, QUrl
 from PyQt6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPalette, QPixmap
 from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
-from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QColorDialog, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
+from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
                              QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
                              QScrollArea, QSizePolicy, QStackedWidget, QTabBar, QToolButton, QVBoxLayout, QWidget)
 
@@ -81,6 +81,9 @@ QToolButton:hover { background: #182a58; }
 QToolButton:checked { background: #17456b; border: 2px solid @COR_REALCE@; }
 QToolButton::menu-indicator { image: none; }
 QLineEdit, QPlainTextEdit { background: #0d1a3a; border: 1px solid #35558c; border-radius: 9px; padding: 7px 10px; selection-background-color: #1a7f95; }
+QComboBox { background: #0d1a3a; border: 1px solid #35558c; border-radius: 9px; padding: 6px 10px; min-width: 200px; }
+QComboBox:focus { border: 2px solid @COR_REALCE@; }
+QComboBox QAbstractItemView { background: #14234a; selection-background-color: #1a7f95; }
 QMenu { background: #14234a; border: 1px solid #35558c; padding: 5px; }
 QMenu::item { padding: 6px 18px; border-radius: 6px; }
 QMenu::item:selected { background: #1a7f95; }
@@ -1455,6 +1458,19 @@ class Janela(QWidget):
         v.addWidget(titulo("Conectar à empresa", "Para computadores de trabalho. Em casa, você não precisa de nada desta página."))
         self.t_emp = Tarefa()
 
+        # Em série
+        c, _ = self.quadro(v, "document-multiple", "Vários computadores?",
+                           "Crie um arquivo com domínio, pastas, GLPI, programas, sites e tema. Em cada máquina, basta abrir o arquivo do pendrive.")
+        h = QHBoxLayout()
+        h.setContentsMargins(46, 0, 0, 0)
+        b_usar, b_criar = QPushButton("Usar arquivo da empresa"), QPushButton("Criar arquivo…")
+        b_usar.clicked.connect(lambda _=False: self.serie_usar())
+        b_criar.clicked.connect(lambda _=False: self.serie_criar())
+        h.addWidget(b_usar)
+        h.addWidget(b_criar)
+        h.addStretch()
+        c.addLayout(h)
+
         # Domínio
         c, self.r_dom = self.quadro(v, "network-server", "Domínio", "")
         self.f_dom, f = self.formulario()
@@ -1485,11 +1501,8 @@ class Janela(QWidget):
         c, _ = self.quadro(v, "folder-network", "Pastas da rede",
                            "Uma por linha. Elas aparecem na lateral do gerenciador de arquivos para todos os usuários deste computador.")
         cx, f = self.formulario()
-        try:
-            atuais = [x for x in Path("/etc/distro/pastas-da-rede").read_text().splitlines() if x.startswith("smb://")]
-        except OSError:
-            atuais = []
-        self.e_pastas = QPlainTextEdit("\n".join(x.replace("smb:", "", 1).replace("/", "\\") for x in atuais))
+        self.e_pastas = QPlainTextEdit()
+        self.mostrar_pastas()
         self.e_pastas.setPlaceholderText("\\\\servidor\\compras\n\\\\servidor\\modelos")
         self.e_pastas.setAccessibleName("Pastas da rede")
         self.e_pastas.setFixedHeight(74)
@@ -1526,10 +1539,17 @@ class Janela(QWidget):
         h.addStretch()
         f.addRow("", h)
         c.addWidget(cx)
-        self.botoes_emp = botoes + [self.b_dom, b1, self.b_glpi]
+        self.botoes_emp = botoes + [b_usar, self.b_dom, b1, self.b_glpi]
         v.addStretch()
 
         return w, self.t_emp
+
+    def mostrar_pastas(self):
+        try:
+            atuais = [x for x in Path("/etc/distro/pastas-da-rede").read_text().splitlines() if x.startswith("smb://")]
+        except OSError:
+            atuais = []
+        self.e_pastas.setPlainText("\n".join(x.replace("smb:", "", 1).replace("/", "\\") for x in atuais))
 
     def mostrar_dominio(self):
         dom = self.dominio_atual()
@@ -1567,8 +1587,8 @@ class Janela(QWidget):
                 b.setEnabled(True)
             linhas = self.t_emp.log.toPlainText().splitlines()
             erro = next((x[6:] for x in reversed(linhas) if x.startswith("ERRO: ")), None)
-            aviso = next((x[7:] for x in reversed(linhas) if x.startswith("AVISO: ")), None)
-            if codigo == 0:
+            aviso = "\n".join(x[7:] for x in linhas if x.startswith("AVISO: "))
+            if codigo in (0, 3):      # 3: instalação em série que terminou com alguma etapa pendente
                 if aviso:
                     self.t_emp.rotulo.setText(self.t_emp.rotulo.text() + "\nAtenção: " + aviso)
                 ao_dar_certo()
@@ -1579,6 +1599,216 @@ class Janela(QWidget):
 
         self.t_emp.rodar(texto, ["pkexec", "/usr/lib/distro/empresa", acao], fim, json.dumps(dados))
 
+
+    # --------------------------------------------------- Instalação em série
+    ARQ_EMPRESA = "arvelix-empresa.json"
+
+    def conferir_config(self, c):
+        """(configuração limpa, None) ou (None, explicação)."""
+        try:
+            r = subprocess.run(["/usr/lib/distro/empresa", "conferir"], input=json.dumps(c), capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.TimeoutExpired):
+            return None, "Não deu para conferir o arquivo."
+        for x in r.stdout.splitlines():
+            if x.startswith("CONFIG "):
+                return json.loads(x[7:]), None
+            if x.startswith("ERRO: "):
+                return None, x[6:]
+        return None, "Não deu para conferir o arquivo."
+
+    def dialogo(self, nome, largura, altura):
+        d = QDialog(self)
+        d.setWindowTitle(nome)
+        tela = QApplication.primaryScreen().availableGeometry()
+        d.resize(min(largura, tela.width()), min(altura, tela.height() - 40))
+        fora = QVBoxLayout(d)
+        fora.setContentsMargins(0, 0, 0, 0)
+        rol = QScrollArea()
+        rol.setWidgetResizable(True)
+        rol.setFrameShape(QFrame.Shape.NoFrame)
+        w, v = self.folha()
+        rol.setWidget(w)
+        fora.addWidget(rol, 1)
+        pe = QHBoxLayout()
+        pe.setContentsMargins(34, 10, 34, 16)
+        fora.addLayout(pe)
+        return d, v, pe
+
+    def serie_criar(self):
+        d, v, pe = self.dialogo("Criar arquivo da empresa", 900, 700)
+        v.addWidget(titulo("Arquivo da empresa", "Preencha uma vez e use em todos os computadores. Deixe em branco o que não quiser. "
+                                                 "O arquivo não guarda senhas: a do domínio é pedida na hora de usar."))
+
+        def secao(icone, nome, texto):
+            c, _ = self.quadro(v, icone, nome, texto)
+            w, f = self.formulario()
+            c.addWidget(w)
+            return c, f
+        _, f = secao("document-edit", "Identificação", "O nome de cada computador junta o começo que você escolher com o fim do endereço da placa de rede.")
+        nome = self.campo(f, "Nome da empresa", "Mercado Central")
+        prefixo = self.campo(f, "Começo do nome dos PCs", "PC-", "PC-")
+        _, f = secao("network-server", "Domínio", "Active Directory ou Samba.")
+        dom = self.campo(f, "Domínio", "empresa.local", self.dominio_atual() or self.e_dom.text())
+        dns = self.campo(f, "IP do servidor", "Só se o domínio não for encontrado", self.e_dns.text())
+        ou = self.campo(f, "Unidade (OU)", "Estações", self.e_ou.text())
+        adm = self.campo(f, "Grupo de administradores", "Vazio: ninguém do domínio", self.e_adm.text())
+        _, f = secao("folder-network", "Pastas da rede", "Uma por linha.")
+        pst = QPlainTextEdit(self.e_pastas.toPlainText())
+        pst.setPlaceholderText("\\\\servidor\\compras")
+        pst.setAccessibleName("Pastas da rede")
+        pst.setFixedHeight(74)
+        pst.setTabChangesFocus(True)
+        f.addRow(pst)
+        _, f = secao("view-list-details", "Inventário do GLPI", "Instala o agente e aponta para o seu servidor.")
+        gl = self.campo(f, "Endereço do GLPI", "https://glpi.empresa.com.br", self.e_glpi.text())
+        tag = self.campo(f, "Etiqueta", "Opcional: filial ou setor", self.e_tag.text())
+
+        def marcaveis(c, itens):
+            g = QGridLayout()
+            g.setContentsMargins(46, 0, 0, 0)
+            caixas = []
+            for i, (valor, rotulo) in enumerate(itens):
+                k = QCheckBox(rotulo)
+                caixas.append((k, valor))
+                g.addWidget(k, i // 3, i % 3)
+            c.addLayout(g)
+            return caixas
+        c, _ = self.quadro(v, "plasmadiscover", "Programas", "Instalados para todos os usuários do computador.")
+        progs = marcaveis(c, [(x[0], x[1]) for x in self.programas])
+        c, _ = self.quadro(v, "internet-web-browser", "Sites como apps", "Cada usuário recebe os ícones no primeiro acesso e pode remover depois.")
+        sites = marcaveis(c, [({"nome": x[1], "url": x[2], "barra": x[4] == "b"}, x[1]) for x in self.sites_prontos()])
+        w, f = self.formulario()
+        outros = QPlainTextEdit()
+        outros.setPlaceholderText("Sistema da empresa | https://sistema.empresa.com.br")
+        outros.setAccessibleName("Outros sites, um por linha: nome, barra vertical e endereço")
+        outros.setFixedHeight(64)
+        outros.setTabChangesFocus(True)
+        f.addRow(fraco("Outros, um por linha: nome | endereço"))
+        f.addRow(outros)
+        c.addWidget(w)
+        _, f = secao("preferences-desktop-theme-global", "Aparência", "Vale no primeiro acesso de cada usuário. Depois, ele troca se quiser.")
+        tema, modo = QComboBox(), QComboBox()
+        tema.addItem("Não mudar", "")
+        for i, n, _g in ler_temas():
+            tema.addItem(n, i)
+        for n, i in (("Claro", "claro"), ("Escuro", "escuro"), ("Automático", "auto")):
+            modo.addItem(n, i)
+        f.addRow("Tema", tema)
+        f.addRow("Modo", modo)
+        v.addStretch()
+
+        aviso = fraco("")
+        b = QPushButton("Salvar arquivo…")
+        b.setObjectName("principal")
+        fechar = QPushButton("Cancelar")
+        fechar.clicked.connect(d.reject)
+        pe.addWidget(aviso, 1)
+        pe.addWidget(fechar)
+        pe.addWidget(b)
+
+        def salvar():
+            extra = []
+            for x in outros.toPlainText().splitlines():
+                if x.strip():
+                    n, _, u = x.partition("|")
+                    u = u.strip() if "://" in u else "https://" + u.strip()
+                    extra.append({"nome": n.strip(), "url": u, "barra": True})
+            c = {"arvelix_empresa": 1, "nome": nome.text(), "prefixo": prefixo.text(), "dominio": dom.text(), "dns": dns.text(), "ou": ou.text(), "admins": adm.text(),
+                 "pastas": pst.toPlainText().splitlines(), "glpi": gl.text(), "etiqueta": tag.text(), "programas": [x for k, x in progs if k.isChecked()],
+                 "sites": [x for k, x in sites if k.isChecked()] + extra, "tema": f"{tema.currentData()} {modo.currentData()}" if tema.currentData() else ""}
+            _, erro = self.conferir_config(c)
+            if erro:
+                aviso.setText(erro)
+                return
+            onde = next(iter(self.pendrives()), Path.home())
+            arq, _ = QFileDialog.getSaveFileName(d, "Salvar arquivo da empresa", str(onde / self.ARQ_EMPRESA), "Arquivo da empresa (*.json)")
+            if arq:
+                try:
+                    Path(arq).write_text(json.dumps(c, ensure_ascii=False, indent=2) + "\n")
+                except OSError as e:
+                    aviso.setText(f"Não deu para salvar: {e.strerror}.")
+                    return
+                self.t_emp.rotulo.setText(f"Arquivo salvo em {arq}. Leve-o num pendrive e, em cada computador, clique em Usar arquivo da empresa.")
+                self.t_emp.barra.hide()
+                self.t_emp.show()
+                d.accept()
+        b.clicked.connect(salvar)
+        d.exec()
+
+    @staticmethod
+    def pendrives():
+        u = pwd.getpwuid(os.getuid()).pw_name
+        return [p for b in (Path("/run/media") / u, Path("/media") / u) if b.is_dir() for p in sorted(b.iterdir()) if p.is_dir()]
+
+    @staticmethod
+    def fim_da_placa():
+        """Quatro últimos dígitos do endereço da placa de rede: não mudam e ficam à vista na etiqueta da máquina."""
+        for p in sorted(Path("/sys/class/net").glob("*/device")):
+            try:
+                m = (p.parent / "address").read_text().strip().replace(":", "")
+            except OSError:
+                continue
+            if len(m) == 12 and m.strip("0"):
+                return m[-4:]
+        return "0001"
+
+    def serie_usar(self, arq=None):
+        if not arq:
+            arq = next((str(p / self.ARQ_EMPRESA) for p in self.pendrives() if (p / self.ARQ_EMPRESA).is_file()), None)
+        if not arq:
+            arq, _ = QFileDialog.getOpenFileName(self, "Escolher arquivo da empresa", str(next(iter(self.pendrives()), Path.home())), "Arquivo da empresa (*.json)")
+        if not arq:
+            return
+        try:
+            bruto = json.loads(Path(arq).read_text() if Path(arq).stat().st_size < 200_000 else "x")
+        except (OSError, ValueError):
+            bruto = None
+        c, erro = self.conferir_config(bruto)
+        if erro:
+            QMessageBox.warning(self, NOME, erro)
+            return
+        d, v, pe = self.dialogo("Usar arquivo da empresa", 760, 640)
+        v.addWidget(titulo(html.escape(c["nome"]), f"Confira antes de aplicar. Arquivo: {html.escape(arq)}"))
+        nomes = {x[0]: x[1] for x in self.programas}
+        for rotulo, valor in (("Domínio", c["dominio"] + (f", unidade {c['ou']}" if c["ou"] else "") if c["dominio"] else ""),
+                              ("Administram este computador", c["admins"] if c["dominio"] else ""), ("Servidor de nomes", c["dns"] if c["dominio"] else ""),
+                              ("Pastas da rede", ", ".join(x[6:] for x in c["pastas"])), ("GLPI", c["glpi"]),
+                              ("Programas", ", ".join(nomes.get(x, x) for x in c["programas"])),
+                              ("Sites como apps", ", ".join(f"{x['nome']} ({QUrl(x['url']).host()})" for x in c["sites"])), ("Tema", c["tema"])):
+            if valor:
+                t = QLabel(f"<b>{rotulo}:</b> {html.escape(valor)}")
+                t.setWordWrap(True)
+                v.addWidget(t)
+        w, f = self.formulario()
+        f.setContentsMargins(0, 8, 0, 0)
+        ja = c["dominio"] and self.dominio_atual() == c["dominio"].lower().strip(".")
+        pc = self.campo(f, "Nome deste computador", valor=(c["prefixo"] + self.fim_da_placa()).upper()[:15] if c["prefixo"] else os.uname().nodename.split(".")[0])
+        usr = self.campo(f, "Usuário do domínio", "administrator")
+        sen = self.campo(f, "Senha", senha=True)
+        f.setRowVisible(pc, not ja)
+        for x in (usr, sen):
+            f.setRowVisible(x, bool(c["dominio"]) and not ja)
+        v.addWidget(w)
+        v.addStretch()
+        aviso = fraco("")
+        cancelar, b = QPushButton("Cancelar"), QPushButton("Configurar este computador")
+        b.setObjectName("principal")
+        cancelar.clicked.connect(d.reject)
+        pe.addWidget(aviso, 1)
+        pe.addWidget(cancelar)
+        pe.addWidget(b)
+
+        def vai():
+            if c["dominio"] and not ja and not (usr.text().strip() and sen.text()):
+                aviso.setText("Informe o usuário e a senha de quem pode colocar computadores no domínio.")
+                return
+            d.accept()
+            self.empresa("serie", {"config": bruto, "computador": "" if ja else pc.text(), "usuario": usr.text(), "senha": sen.text()},
+                         "Configurando este computador… pode levar vários minutos.",
+                         lambda: (self.mostrar_dominio(), self.mostrar_pastas(), disparar("/usr/lib/distro/pastas-da-rede")))
+            sen.clear()
+        b.clicked.connect(vai)
+        d.exec()
 
     # ------------------------------------------------------ Trazer do Windows
     def pg_trazer(self):

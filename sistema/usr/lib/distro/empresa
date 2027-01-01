@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Liga o computador à empresa: domínio (Active Directory ou Samba), pastas da rede e inventário do GLPI.
 
-Uso: empresa entrar|sair|pastas|glpi|glpi-remover      (os dados chegam em JSON pela entrada padrão)
+Uso: empresa entrar|sair|pastas|glpi|glpi-remover|serie|conferir      (os dados chegam em JSON pela entrada padrão)
 A senha nunca vai para a linha de comando, para o disco nem para o registro.
 Linhas que começam com "» " são o passo atual; "ERRO: " é a explicação para o usuário.
 """
@@ -27,6 +27,8 @@ NSS = Path("/etc/nsswitch.conf")
 SUDOERS = Path("/etc/sudoers.d/arvelix-empresa")
 POLKIT = Path("/etc/polkit-1/rules.d/39-arvelix-empresa.rules")
 PAM_CASA = Path("/usr/share/pam-configs/arvelix-empresa")
+SITES = Path("/etc/distro/sites-da-empresa.json")
+TEMA = Path("/etc/distro/tema-padrao")
 GLPI_CFG = Path("/etc/glpi-agent/conf.d/arvelix.cfg")
 PACOTES = ["adcli", "sssd-ad", "sssd-tools", "libnss-sss", "libpam-sss", "krb5-user", "libsasl2-modules-gssapi-mit"]
 GLPI_VERSAO = "1.17"
@@ -428,24 +430,122 @@ def glpi_remover(_d):
     passo("Pronto: o agente do GLPI foi removido.")
 
 
-ACOES = {"entrar": entrar, "sair": sair, "pastas": pastas, "glpi": glpi, "glpi-remover": glpi_remover}
+# ------------------------------------------------------- instalação em série
+def ler_config(c):
+    """Confere o arquivo da empresa campo por campo: ele vem de um pendrive e vai ser aplicado como administrador."""
+    if not isinstance(c, dict) or c.get("arvelix_empresa") != 1:
+        raise Erro("este não é um arquivo da empresa feito pela Central Arvelix.")
+
+    def lista(chave, limite):
+        v = c.get(chave) or []
+        if not isinstance(v, list) or len(v) > limite:
+            raise Erro(f"a lista “{chave}” do arquivo não é válida.")
+        return v
+    s = {"nome": texto(c, "nome")[:60] or "Empresa", "prefixo": texto(c, "prefixo")}
+    if not re.fullmatch(r"([A-Za-z0-9][A-Za-z0-9-]{0,9})?", s["prefixo"]):
+        raise Erro("o começo do nome dos computadores pode ter até 10 letras, números ou hífens.")
+    for k in ("dominio", "dns", "ou", "admins", "glpi", "etiqueta"):
+        s[k] = texto(c, k)
+    s["pastas"] = [endereco_smb(x) for x in lista("pastas", 40) if isinstance(x, str) and x.strip()]
+    s["programas"] = lista("programas", 80)
+    for x in s["programas"]:
+        if not isinstance(x, str) or not re.fullmatch(r"[A-Za-z_][\w-]*(\.[A-Za-z0-9_][\w-]*){2,6}", x):
+            raise Erro("o arquivo pede um programa com nome inválido.")
+    s["sites"] = []
+    for x in lista("sites", 40):
+        if not isinstance(x, dict) or not re.fullmatch(r"https?://[^\s\"'<>\\`@]{3,300}", str(x.get("url"))):
+            raise Erro("o arquivo tem um site com endereço inválido.")
+        nome = texto(x, "nome")[:60]
+        if not nome:
+            raise Erro("o arquivo tem um site sem nome.")
+        s["sites"].append({"nome": nome, "url": x["url"], "barra": bool(x.get("barra"))})
+    s["tema"] = texto(c, "tema")
+    if s["tema"] and not re.fullmatch(r"[a-z]{2,20} (claro|escuro|auto)", s["tema"]):
+        raise Erro("o tema do arquivo não é válido.")
+    return s
+
+
+def conferir(d):
+    print("CONFIG " + json.dumps(ler_config(d), ensure_ascii=False))
+
+
+def serie(d):
+    c = ler_config(d.get("config"))
+    feitos, falhas = [], []
+
+    def etapa(nome, f, *a):
+        try:
+            f(*a)
+            feitos.append(nome)
+        except Erro as e:
+            falhas.append(f"{nome}: {e}")
+            print(f"FALHA: {nome}: {e}", flush=True)
+        except Exception as e:      # uma etapa com problema não impede as outras
+            falhas.append(f"{nome}: {type(e).__name__}")
+            print(f"FALHA: {nome}: {type(e).__name__}: {e}", flush=True)
+
+    def dar_nome():
+        n = texto(d, "computador").lower()
+        if not re.fullmatch(r"(?!\d+$)[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?", n):
+            raise Erro("o nome do computador precisa ter até 15 letras, números ou hífens.")
+        if n != os.uname().nodename.split(".")[0]:
+            mudar_nome(n)
+            gravar(HOSTS, nome_no_hosts(HOSTS.read_text(), n, None))
+
+    def programas():
+        ruins = []
+        for i, p in enumerate(c["programas"], 1):
+            passo(f"Instalando programas ({i} de {len(c['programas'])}): {p.split('.')[-1]}…")
+            if rodar(["flatpak", "info", "--system", p], conferir=False, mostrar=False).returncode == 0:
+                continue
+            if rodar(["flatpak", "install", "--system", "--noninteractive", "-y", "flathub", p], conferir=False).returncode:
+                ruins.append(p)
+        if ruins:
+            raise Erro("não deu para instalar " + ", ".join(ruins))
+
+    if c["dominio"] and estado().get("dominio") == c["dominio"].lower().strip("."):
+        print("Este computador já está no domínio.")
+    elif c["dominio"]:
+        etapa("Domínio", entrar, {**{k: c[k] for k in ("dominio", "dns", "ou", "admins")}, "computador": d.get("computador"),
+                                  "usuario": d.get("usuario"), "senha": d.get("senha")})
+    elif d.get("computador"):
+        etapa("Nome do computador", dar_nome)
+    if c["pastas"]:
+        etapa("Pastas da rede", pastas, {"pastas": c["pastas"]})
+    if c["sites"]:
+        etapa("Sites como apps", gravar, SITES, json.dumps(c["sites"], ensure_ascii=False))
+    if c["tema"]:
+        etapa("Tema", gravar, TEMA, c["tema"] + "\n")
+    if c["glpi"]:
+        etapa("GLPI", glpi, {"servidor": c["glpi"], "etiqueta": c["etiqueta"]})
+    if c["programas"]:
+        etapa("Programas", programas)
+    fim = f"Feito: {', '.join(feitos)}." if feitos else "Nada novo foi aplicado."
+    if "Domínio" in feitos:
+        fim += " Reinicie para usar o login da empresa."
+    passo(fim + (" Corrija o que faltou e use o arquivo de novo: o que já está pronto não se repete." if falhas else ""))
+    for f in falhas:
+        print("AVISO: " + f)
+    return 3 if falhas else 0
+
+
+ACOES = {"serie": serie, "conferir": conferir, "entrar": entrar, "sair": sair, "pastas": pastas, "glpi": glpi, "glpi-remover": glpi_remover}
 
 
 def main():
     if len(sys.argv) != 2 or sys.argv[1] not in ACOES:
         print(__doc__, file=sys.stderr)
         return 2
-    if os.geteuid() != 0:
+    if os.geteuid() != 0 and sys.argv[1] != "conferir":
         print("ERRO: precisa ser administrador.")
         return 2
     os.umask(0o022)
     try:
         d = json.loads(sys.stdin.read() or "{}")
-        ACOES[sys.argv[1]](d)
+        return ACOES[sys.argv[1]](d) or 0
     except Erro as e:
         print("ERRO: " + str(e)[:1].upper() + str(e)[1:], flush=True)
         return 1
-    return 0
 
 
 if __name__ == "__main__":
