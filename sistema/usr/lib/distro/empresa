@@ -1,0 +1,452 @@
+#!/usr/bin/python3
+"""Liga o computador à empresa: domínio (Active Directory ou Samba), pastas da rede e inventário do GLPI.
+
+Uso: empresa entrar|sair|pastas|glpi|glpi-remover      (os dados chegam em JSON pela entrada padrão)
+A senha nunca vai para a linha de comando, para o disco nem para o registro.
+Linhas que começam com "» " são o passo atual; "ERRO: " é a explicação para o usuário.
+"""
+import grp
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+ESTADO = Path("/var/lib/distro/empresa.json")
+PASTAS = Path("/etc/distro/pastas-da-rede")
+SSSD = Path("/etc/sssd/sssd.conf")
+KRB5 = Path("/etc/krb5.conf")
+KEYTAB = Path("/etc/krb5.keytab")
+HOSTS = Path("/etc/hosts")
+NSS = Path("/etc/nsswitch.conf")
+SUDOERS = Path("/etc/sudoers.d/arvelix-empresa")
+POLKIT = Path("/etc/polkit-1/rules.d/39-arvelix-empresa.rules")
+PAM_CASA = Path("/usr/share/pam-configs/arvelix-empresa")
+GLPI_CFG = Path("/etc/glpi-agent/conf.d/arvelix.cfg")
+PACOTES = ["adcli", "sssd-ad", "sssd-tools", "libnss-sss", "libpam-sss", "krb5-user", "libsasl2-modules-gssapi-mit"]
+GLPI_VERSAO = "1.17"
+GLPI_SHA256 = "e2203aa3c389a1f6c148c387542cb64711090e2c622f079290d26b225aa22ebe"
+GLPI_URL = f"https://github.com/glpi-project/glpi-agent/releases/download/{GLPI_VERSAO}/glpi-agent_{GLPI_VERSAO}-1_all.deb"
+
+
+class Erro(Exception):
+    pass
+
+
+def passo(texto):
+    print("» " + texto, flush=True)
+
+
+def rodar(cmd, entrada=None, conferir=True, mostrar=True):
+    amb = dict(os.environ, LC_ALL="C.UTF-8", DEBIAN_FRONTEND="noninteractive")
+    r = subprocess.run(cmd, input=entrada, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=amb)
+    if mostrar and r.stdout.strip():
+        print(r.stdout.rstrip(), flush=True)
+    if conferir and r.returncode:
+        raise Erro(f"o comando {cmd[0]} falhou (código {r.returncode})")
+    return r
+
+
+def gravar(caminho, texto, modo=0o644):
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    novo = caminho.with_name(caminho.name + ".novo")
+    fd = os.open(novo, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, modo)
+    with os.fdopen(fd, "w") as f:
+        f.write(texto)
+    os.chmod(novo, modo)
+    os.replace(novo, caminho)
+
+
+def estado():
+    try:
+        return json.loads(ESTADO.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def servico(acao, *nomes):
+    if Path("/run/systemd/system").exists():
+        rodar(["systemctl", *acao.split(), *nomes], conferir=False)
+
+
+def instalar(pacotes):
+    faltam = [p for p in pacotes if "install ok installed" not in
+              rodar(["dpkg-query", "-W", "-f", "${Status}", p.split("=")[0]], conferir=False, mostrar=False).stdout]
+    if not faltam:
+        return
+    passo("Baixando os componentes necessários…")
+    apt = ["apt-get", "-o", "DPkg::Lock::Timeout=300", "-y", "-q"]
+    rodar(apt + ["update"], conferir=False)
+    if rodar(apt + ["install", "--no-install-recommends", *faltam], conferir=False).returncode:
+        raise Erro("não deu para baixar os componentes. Confira a internet e tente de novo.")
+
+
+# ------------------------------------------------------------------ rede
+def conexao_ativa():
+    r = rodar(["nmcli", "-t", "-f", "UUID,TYPE", "connection", "show", "--active"], conferir=False, mostrar=False)
+    for linha in r.stdout.splitlines():
+        uuid, _, tipo = linha.partition(":")
+        if tipo in ("802-3-ethernet", "802-11-wireless"):
+            return uuid
+    return None
+
+
+def apontar_dns(ip, dominio):
+    """Faz a conexão atual perguntar ao servidor da empresa. Devolve o que havia antes."""
+    uuid = conexao_ativa()
+    if not uuid:
+        raise Erro("não há uma rede com fio ou Wi-Fi ligada.")
+    campos = ["ipv4.dns", "ipv4.dns-search", "ipv4.ignore-auto-dns"]
+    antes = {}
+    for c in campos:
+        antes[c] = rodar(["nmcli", "-g", c, "connection", "show", uuid], mostrar=False).stdout.strip().replace(" | ", ",")
+    rodar(["nmcli", "connection", "modify", uuid, "ipv4.dns", ip, "ipv4.dns-search", dominio, "ipv4.ignore-auto-dns", "yes"])
+    rodar(["nmcli", "connection", "up", uuid], conferir=False)
+    return {"uuid": uuid, "antes": antes}
+
+
+def voltar_dns(d):
+    if not d:
+        return
+    args = [x for par in d["antes"].items() for x in par]
+    rodar(["nmcli", "connection", "modify", d["uuid"], *args], conferir=False)
+    if d["uuid"] == conexao_ativa():
+        rodar(["nmcli", "connection", "up", d["uuid"]], conferir=False)
+
+
+def dns_antes_do_mdns(texto):
+    """Domínios terminados em .local: pergunta ao servidor da empresa antes de procurar na vizinhança."""
+    def troca(m):
+        partes = re.findall(r"\[[^\]]*\]|\S+", m.group(2))
+        resto, i = [], 0
+        while i < len(partes):
+            if partes[i].startswith("mdns"):
+                if i + 1 < len(partes) and partes[i + 1].startswith("["):
+                    i += 1
+            elif partes[i] != "dns":
+                resto.append(partes[i])
+            i += 1
+        k = resto.index("files") + 1 if "files" in resto else 0
+        return m.group(1) + " ".join(resto[:k] + ["dns", "mdns4_minimal"] + resto[k:])
+    if "mdns" not in texto:
+        return texto
+    return re.sub(r"(?m)^(hosts:\s*)(.*)$", troca, texto)
+
+
+def mudar_nome(nome):
+    rodar(["hostnamectl", "set-hostname", nome] if Path("/run/systemd/system").exists() else ["hostname", nome])
+
+
+def nome_no_hosts(texto, curto, completo):
+    linhas = [x for x in texto.splitlines() if not x.startswith("127.0.1.1")]
+    k = next((i + 1 for i, x in enumerate(linhas) if x.startswith("127.0.0.1")), 0)
+    linhas.insert(k, f"127.0.1.1\t{completo} {curto}" if completo else f"127.0.1.1\t{curto}")
+    return "\n".join(linhas) + "\n"
+
+
+# --------------------------------------------------------------- domínio
+def explicar(saida):
+    s = saida.lower()
+    if "clock skew" in s:
+        return "o relógio deste computador está diferente do relógio do servidor. Acerte a data e a hora e tente de novo."
+    if "password has expired" in s or "password expired" in s:
+        return "a senha desse usuário venceu. Troque-a e tente de novo."
+    if "preauthentication failed" in s or "password incorrect" in s or "couldn't authenticate" in s and "not found" not in s:
+        return "usuário ou senha incorretos."
+    if "not found in kerberos database" in s or "client not found" in s:
+        return "esse usuário não existe no domínio."
+    if "insufficient" in s or "access" in s and "denied" in s:
+        return "esse usuário não tem permissão para colocar computadores no domínio."
+    if "no such object" in s or "couldn't lookup organizational unit" in s or "organizational unit" in s:
+        return "a unidade organizacional (OU) informada não foi encontrada no domínio."
+    return "o servidor recusou a entrada. Abra os detalhes para ver o motivo."
+
+
+def caminho_ou(ou, dominio):
+    if "=" in ou:
+        return ou
+    return f"OU={ou}," + ",".join("DC=" + p for p in dominio.split("."))
+
+
+def conf_sssd(dominio, fqdn):
+    return f"""# Criado pelo Arvelix em "Conectar à empresa"
+[sssd]
+services = nss, pam
+domains = {dominio}
+
+[domain/{dominio}]
+id_provider = ad
+access_provider = ad
+ad_domain = {dominio}
+ad_hostname = {fqdn}
+krb5_realm = {dominio.upper()}
+# quem já entrou uma vez continua entrando fora da empresa
+cache_credentials = True
+krb5_store_password_if_offline = True
+# "maria" em vez de "maria@empresa.local"
+use_fully_qualified_names = False
+fallback_homedir = /home/%u
+default_shell = /bin/bash
+# a tela de bloqueio do Plasma não está na lista padrão do SSSD
+ad_gpo_map_interactive = +kde, +kde-fingerprint, +kde-smartcard, +plasmalogin
+"""
+
+
+def conf_krb5(dominio):
+    r = dominio.upper()
+    return f"""# Criado pelo Arvelix em "Conectar à empresa"
+[libdefaults]
+    default_realm = {r}
+    dns_lookup_kdc = true
+    rdns = false
+
+[domain_realm]
+    .{dominio} = {r}
+    {dominio} = {r}
+"""
+
+
+def ligar_admins(grupo):
+    for _ in range(10):
+        r = rodar(["getent", "group", grupo], conferir=False, mostrar=False)
+        if r.returncode == 0:
+            break
+        time.sleep(1)
+    else:
+        return False
+    nome = r.stdout.split(":")[0]
+    with tempfile.NamedTemporaryFile("w", suffix=".sudoers") as t:
+        t.write("# Administradores do domínio também administram este computador\n"
+                "%" + re.sub(r'([\\ ,:=!()"@])', r"\\\1", nome) + " ALL=(ALL:ALL) ALL\n")
+        t.flush()
+        rodar(["visudo", "-cqf", t.name])
+        gravar(SUDOERS, Path(t.name).read_text(), 0o440)
+    gravar(POLKIT, "// Administradores do domínio também administram este computador\n"
+           "polkit.addAdminRule(function(action, subject) {\n"
+           f"    return [\"unix-group:sudo\", {json.dumps('unix-group:' + nome, ensure_ascii=False)}];\n}});\n")
+    return True
+
+
+def texto(d, chave):
+    v = d.get(chave) or ""
+    if not isinstance(v, str) or re.search(r"[\x00-\x1f\x7f]", v):
+        raise Erro(f"o campo “{chave}” tem caracteres inválidos.")
+    return v if chave == "senha" else v.strip()
+
+
+def entrar(d):
+    dominio = texto(d, "dominio").lower().strip(".")
+    usuario, senha = texto(d, "usuario"), texto(d, "senha")
+    atual = os.uname().nodename.split(".")[0]
+    computador = (texto(d, "computador") or atual).lower()
+    dns, ou, admins = texto(d, "dns"), texto(d, "ou"), texto(d, "admins")
+    usuario = usuario.split("\\")[-1].split("@")[0]
+    if estado().get("dominio"):
+        raise Erro(f"este computador já está no domínio {estado()['dominio']}. Saia dele primeiro.")
+    if not re.fullmatch(r"(?=.{3,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", dominio):
+        raise Erro("escreva o domínio completo, com ponto. Exemplo: empresa.local")
+    if not re.fullmatch(r"(?!\d+$)[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?", computador):
+        raise Erro("o nome do computador precisa ter até 15 letras, números ou hífens, sem espaço nem acento.")
+    if dns and not re.fullmatch(r"(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}", dns):
+        raise Erro("o endereço do servidor precisa ser um IP. Exemplo: 192.168.0.10")
+    if not usuario or usuario.startswith("-") or not senha:
+        raise Erro("informe o usuário e a senha de quem pode colocar computadores no domínio.")
+    if admins.startswith("-"):
+        raise Erro("o nome do grupo de administradores não é válido.")
+
+    instalar(PACOTES)
+    fqdn = f"{computador}.{dominio}"
+    antes = {"hosts": HOSTS.read_text(), "nss": None, "krb5": KRB5.read_text() if KRB5.exists() else None,
+             "computador": atual, "dns": None}
+    entrou = False
+    try:
+        if dns:
+            passo("Apontando a rede para o servidor da empresa…")
+            antes["dns"] = apontar_dns(dns, dominio)
+        if dominio.endswith(".local"):
+            antes["nss"] = NSS.read_text()
+            gravar(NSS, dns_antes_do_mdns(antes["nss"]))
+        passo(f"Procurando o domínio {dominio}…")
+        if rodar(["adcli", "info", dominio], conferir=False).returncode:
+            raise Erro(f"não encontrei o domínio {dominio}. Confira o nome e se está na rede da empresa. "
+                       + ("" if dns else "Se estiver tudo certo, abra “Mais opções” e informe o IP do servidor."))
+        if computador != atual:
+            mudar_nome(computador)
+        gravar(HOSTS, nome_no_hosts(antes["hosts"], computador, fqdn))
+        passo(f"Colocando {computador} no domínio…")
+        KEYTAB.unlink(missing_ok=True)
+        cmd = ["adcli", "join", f"--domain={dominio}", f"--login-user={usuario}", "--stdin-password",
+               f"--computer-name={computador.upper()}", f"--host-fqdn={fqdn}", "--os-name=Arvelix OS"]
+        if ou:
+            cmd.append("--domain-ou=" + caminho_ou(ou, dominio))
+        r = rodar(cmd, entrada=senha, conferir=False)
+        if r.returncode:
+            raise Erro(explicar(r.stdout))
+        entrou = True
+        passo("Preparando o login dos usuários da empresa…")
+        gravar(KRB5, conf_krb5(dominio))
+        gravar(SSSD, conf_sssd(dominio, fqdn), 0o600)
+        # só o dono abre a própria pasta: no domínio, o grupo principal é o mesmo para todos
+        gravar(PAM_CASA, "Name: Pasta pessoal dos usuarios da empresa\nDefault: no\nPriority: 0\nSession-Type: Additional\n"
+               "Session-Interactive-Only: yes\nSession:\n\toptional\tpam_mkhomedir.so umask=0077\n")
+        rodar(["pam-auth-update", "--enable", "sss", "arvelix-empresa"])
+        servico("enable", "sssd")
+        servico("restart", "sssd")
+        passo("Conferindo se os usuários aparecem…")
+        for _ in range(20):
+            if rodar(["getent", "passwd", usuario], conferir=False, mostrar=False).returncode == 0:
+                break
+            time.sleep(1.5)
+        else:
+            raise Erro("o computador entrou no domínio, mas os usuários não apareceram. Abra os detalhes.")
+        sem_admins = bool(admins) and not ligar_admins(admins)
+        gravar(ESTADO, json.dumps({"dominio": dominio, "computador": computador, "antes": antes}, ensure_ascii=False), 0o600)
+        gravar(ESTADO.with_suffix(".nome"), dominio + "\n")
+    except BaseException:
+        passo("Desfazendo as mudanças…")
+        if entrou:
+            rodar(["adcli", "delete-computer", f"--domain={dominio}", f"--login-user={usuario}", "--stdin-password", computador.upper()],
+                  entrada=senha, conferir=False)
+        if os.uname().nodename.split(".")[0] != atual:
+            mudar_nome(atual)
+        desfazer(antes)
+        gravar(HOSTS, antes["hosts"])
+        raise
+    passo(f"Pronto: este computador agora faz parte de {dominio}. Reinicie; na tela de login, "
+          "clique em “Outro” e digite o usuário da empresa.")
+    if sem_admins:
+        print(f"AVISO: o grupo “{admins}” não existe no domínio, então ninguém de lá virou administrador deste computador.")
+
+
+def desfazer(antes):
+    servico("disable --now", "sssd")
+    for f in (SSSD, KEYTAB, SUDOERS, POLKIT, ESTADO, ESTADO.with_suffix(".nome")):
+        f.unlink(missing_ok=True)
+    if PAM_CASA.exists():
+        rodar(["pam-auth-update", "--disable", "arvelix-empresa"], conferir=False)
+        PAM_CASA.unlink()
+    if antes.get("krb5"):
+        gravar(KRB5, antes["krb5"])
+    if antes.get("nss"):
+        gravar(NSS, antes["nss"])
+    atual = os.uname().nodename.split(".")[0]
+    gravar(HOSTS, nome_no_hosts(HOSTS.read_text(), atual, None))
+    voltar_dns(antes.get("dns"))
+
+
+def sair(d):
+    e = estado()
+    if not e.get("dominio"):
+        raise Erro("este computador não está em um domínio.")
+    locais = {x.split(":")[0] for x in Path("/etc/passwd").read_text().splitlines()}
+    if not locais & set(grp.getgrnam("sudo").gr_mem):
+        raise Erro("crie antes um usuário administrador deste computador; sem ele, ninguém conseguiria mais administrar o sistema.")
+    usuario, senha = texto(d, "usuario").split("\\")[-1].split("@")[0], texto(d, "senha")
+    avisar = True
+    if usuario and not usuario.startswith("-") and senha:
+        passo("Removendo o computador do servidor…")
+        r = rodar(["adcli", "delete-computer", f"--domain={e['dominio']}", f"--login-user={usuario}", "--stdin-password",
+                   e["computador"].upper()], entrada=senha, conferir=False)
+        if r.returncode:
+            raise Erro(explicar(r.stdout) + " Nada foi alterado. Para sair mesmo sem o servidor, deixe usuário e senha em branco.")
+        avisar = False
+    passo("Desligando o login da empresa…")
+    desfazer(e["antes"])
+    for f in [*Path("/var/lib/sss/db").glob("*.ldb"), *Path("/var/lib/sss/mc").glob("*")]:
+        f.unlink()
+    passo(f"Pronto: este computador saiu de {e['dominio']}. Os arquivos dos usuários continuam em /home.")
+    if avisar:
+        print(f"AVISO: apague o computador {e['computador'].upper()} no servidor do domínio; ele continua cadastrado lá.")
+
+
+# ---------------------------------------------------------------- pastas
+def endereco_smb(linha):
+    """\\\\servidor\\pasta, //servidor/pasta ou smb://servidor/pasta -> smb://servidor/pasta"""
+    s = linha.strip().replace("\\", "/")
+    s = re.sub(r"^smb:", "", s, flags=re.I).strip("/")
+    partes = [p for p in s.split("/") if p]
+    if len(partes) < 2 or not re.fullmatch(r"[A-Za-z0-9._-]+", partes[0]) or ".." in partes or re.search(r'[\x00-\x1f<>"|?*:]', s):
+        raise Erro(f"não entendi “{linha.strip()}”. Use o formato \\\\servidor\\pasta")
+    return "smb://" + "/".join(partes)
+
+
+def pastas(d):
+    linhas = [endereco_smb(x) for x in (d.get("pastas") or []) if x.strip()]
+    if linhas:
+        gravar(PASTAS, "# Pastas da rede que aparecem no gerenciador de arquivos de todos os usuários\n" + "\n".join(dict.fromkeys(linhas)) + "\n")
+    else:
+        PASTAS.unlink(missing_ok=True)
+    passo("Pronto: as pastas aparecem na lateral do gerenciador de arquivos." if linhas else "Pronto: nenhuma pasta da rede configurada.")
+
+
+# ------------------------------------------------------------------ GLPI
+def glpi(d):
+    servidor, etiqueta = texto(d, "servidor"), texto(d, "etiqueta")
+    if not re.fullmatch(r"https?://[A-Za-z0-9._-]+(:\d+)?(/[A-Za-z0-9._~/-]*)?", servidor):
+        raise Erro("escreva o endereço completo do GLPI. Exemplo: https://glpi.empresa.com.br")
+    if etiqueta and not re.fullmatch(r"[\w .-]{1,60}", etiqueta):
+        raise Erro("a etiqueta só pode ter letras, números, espaço, ponto e hífen.")
+    r = rodar(["dpkg-query", "-W", "-f", "${Version}", "glpi-agent"], conferir=False, mostrar=False)
+    velha = r.returncode or rodar(["dpkg", "--compare-versions", r.stdout, "lt", f"1:{GLPI_VERSAO}-1"], conferir=False).returncode == 0
+    if velha:
+        passo("Baixando o agente oficial do GLPI…")
+        with tempfile.TemporaryDirectory() as t:
+            os.chmod(t, 0o755)
+            deb = Path(t) / "glpi-agent.deb"
+            try:
+                with urllib.request.urlopen(GLPI_URL, timeout=60) as resp:
+                    deb.write_bytes(resp.read())
+            except OSError as e:
+                raise Erro(f"não deu para baixar o agente do GLPI ({e}).") from e
+            if hashlib.sha256(deb.read_bytes()).hexdigest() != GLPI_SHA256:
+                raise Erro("o arquivo baixado não é o esperado e foi descartado.")
+            passo("Instalando o agente do GLPI…")
+            apt = ["apt-get", "-o", "DPkg::Lock::Timeout=300", "-y", "-q"]
+            rodar(apt + ["update"], conferir=False)
+            if rodar(apt + ["install", str(deb)], conferir=False).returncode:
+                raise Erro("não deu para instalar o agente do GLPI. Abra os detalhes para ver o motivo.")
+    gravar(GLPI_CFG, f"# Criado pelo Arvelix em \"Conectar à empresa\"\nserver = {servidor}\n" + (f"tag = {etiqueta}\n" if etiqueta else ""))
+    servico("enable", "glpi-agent")
+    servico("restart", "glpi-agent")
+    passo("Enviando o primeiro inventário…")
+    r = rodar(["timeout", "180", "glpi-agent", "--force", "--logger=stderr"], conferir=False)
+    if r.returncode or re.search(r"\[error\]", r.stdout):
+        passo("O agente foi instalado, mas o servidor do GLPI não respondeu como esperado. Confira o endereço; ele tenta de novo sozinho.")
+        return
+    passo("Pronto: este computador já aparece no inventário do GLPI.")
+
+
+def glpi_remover(_d):
+    passo("Removendo o agente do GLPI…")
+    rodar(["apt-get", "-o", "DPkg::Lock::Timeout=300", "-y", "-q", "purge", "glpi-agent"])
+    GLPI_CFG.unlink(missing_ok=True)
+    passo("Pronto: o agente do GLPI foi removido.")
+
+
+ACOES = {"entrar": entrar, "sair": sair, "pastas": pastas, "glpi": glpi, "glpi-remover": glpi_remover}
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1] not in ACOES:
+        print(__doc__, file=sys.stderr)
+        return 2
+    if os.geteuid() != 0:
+        print("ERRO: precisa ser administrador.")
+        return 2
+    os.umask(0o022)
+    try:
+        d = json.loads(sys.stdin.read() or "{}")
+        ACOES[sys.argv[1]](d)
+    except Erro as e:
+        print("ERRO: " + str(e)[:1].upper() + str(e)[1:], flush=True)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

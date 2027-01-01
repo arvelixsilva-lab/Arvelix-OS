@@ -36,7 +36,8 @@ mover arvelix-temas usr/share/wallpapers usr/share/plasma usr/share/color-scheme
     usr/share/distro/temas usr/share/distro/temas.conf usr/share/distro/identidade usr/share/distro/logo-inicio.png \
     usr/share/doc/distro usr/bin/distro-tema
 mover arvelix-bem-vindo usr/bin/distro-bem-vindo usr/share/applications etc/xdg/autostart usr/share/polkit-1 \
-    usr/lib/distro/compartilhar usr/lib/distro/instalar-nvidia
+    usr/lib/distro/compartilhar usr/lib/distro/instalar-nvidia \
+    usr/lib/distro/empresa usr/lib/distro/pastas-da-rede
 mv "$R" "$T/arvelix-base"
 
 for p in arvelix-base arvelix-temas arvelix-bem-vindo arvelix-grub-btrfs; do

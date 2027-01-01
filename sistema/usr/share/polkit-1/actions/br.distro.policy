@@ -13,4 +13,10 @@
     <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/distro/compartilhar</annotate>
   </action>
+  <action id="br.distro.empresa">
+    <description>Conectar o computador à empresa</description>
+    <message>Digite a senha de um administrador deste computador para mudar a conexão com a empresa</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/distro/empresa</annotate>
+  </action>
 </policyconfig>

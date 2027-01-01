@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """App de boas-vindas: instalar, aparência, programas, drivers, atualização e restauração."""
 import html
+import json
 import os
 import shutil
 import subprocess
@@ -9,8 +10,8 @@ from pathlib import Path
 
 from PyQt6.QtCore import QProcess, QProcessEnvironment, QSize, Qt
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPixmap
-from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                             QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
+from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
+                             QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
                              QScrollArea, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 NOME = "@NOME@"
@@ -41,7 +42,7 @@ PROGRAMAS = [
     ("GIMP", "Edição de imagens", "org.gimp.GIMP"),
     ("OBS Studio", "Gravar a tela e transmitir", "com.obsproject.Studio"),
     ("Discord", "Voz e comunidades", "com.discordapp.Discord"),
-    ("Steam", "Jogos", "com.valvesoftware.Steam"),
+    ("Steam", "Jogos, demora na primeira vez", "com.valvesoftware.Steam"),
     ("AnyDesk", "Acesso remoto", "com.anydesk.Anydesk"),
     ("Bottles", "Abrir programas do Windows", "com.usebottles.bottles"),
 ]
@@ -133,7 +134,7 @@ class Tarefa(QWidget):
             v.addWidget(w)
         self.hide()
 
-    def rodar(self, texto, cmd, ao_fim):
+    def rodar(self, texto, cmd, ao_fim, entrada=None):
         self.log.clear()
         self.rotulo.setText(texto)
         self.barra.setRange(0, 0)
@@ -158,12 +159,17 @@ class Tarefa(QWidget):
         self.proc.finished.connect(fim)
         self.proc.errorOccurred.connect(falha)
         self.proc.start(cmd[0], cmd[1:])
+        if entrada is not None:
+            self.proc.write(entrada.encode())
+            self.proc.closeWriteChannel()
 
     def _ler(self):
         t = bytes(self.proc.readAll()).decode("utf-8", "replace").replace("\r", "\n")
         for linha in t.splitlines():
             if linha.strip():
                 self.log.appendPlainText(linha.rstrip())
+                if linha.startswith("» "):
+                    self.rotulo.setText(linha[2:].strip())
 
     def ultima(self):
         linhas = self.log.toPlainText().strip().splitlines()
@@ -171,7 +177,7 @@ class Tarefa(QWidget):
 
 
 class Janela(QWidget):
-    def __init__(self, exe=None):
+    def __init__(self, exe=None, pagina="inicio"):
         super().__init__()
         self.setWindowTitle(f"Bem-vindo ao {NOME}")
         self.setWindowIcon(QIcon.fromTheme("distro-logo"))
@@ -195,8 +201,9 @@ class Janela(QWidget):
             self.pagina("programas", "Programas", "plasmadiscover", self.pg_programas())
             self.pagina("windows", "Programas do Windows", "application-x-ms-dos-executable", self.pg_windows(exe))
             self.pagina("manutencao", "Drivers e segurança", "security-high", self.pg_manutencao())
+            self.pagina("empresa", "Conectar à empresa", "network-workgroup", self.pg_empresa())
         self.menu.currentRowChanged.connect(self.paginas.setCurrentIndex)
-        self.ir("windows" if exe is not None and not PENDRIVE else "inicio")
+        self.ir("windows" if exe is not None and not PENDRIVE else pagina if pagina in self.indice else "inicio")
 
     def pagina(self, chave, nome, icone, conteudo):
         self.indice[chave] = self.paginas.count()
@@ -446,6 +453,7 @@ class Janela(QWidget):
 
     def instalar(self):
         self.fila = self.escolhidos()
+        self.pedidos = list(self.fila)
         self.total = len(self.fila)
         self.falhas = []
         self.b_inst.setEnabled(False)
@@ -467,7 +475,11 @@ class Janela(QWidget):
             if self.falhas:
                 self.t_prog.rotulo.setText("Não deu para instalar: " + ", ".join(self.falhas) + ". Confira a internet e tente de novo.")
             else:
-                self.t_prog.rotulo.setText("Tudo instalado. Os programas já estão no menu iniciar.")
+                texto = "Tudo instalado. Os programas já estão no menu iniciar."
+                if "com.valvesoftware.Steam" in self.pedidos:
+                    texto += (" Na primeira vez, a Steam baixa os próprios arquivos: pode levar alguns minutos, e a janela abre e fecha "
+                              "antes de ficar pronta. Jogos precisam de uma placa de vídeo de verdade; em máquina virtual, quase nenhum roda.")
+                self.t_prog.rotulo.setText(texto)
             return
         ident = self.fila.pop(0)
 
@@ -587,6 +599,194 @@ class Janela(QWidget):
         self.t_man.rodar("Instalando o driver da NVIDIA. Pode levar vários minutos…", ["pkexec", "/usr/lib/distro/instalar-nvidia"], fim)
 
 
+    # ---------------------------------------------------------------- Empresa
+    def quadro(self, v, icone, nome, texto):
+        q = QFrame()
+        q.setFrameShape(QFrame.Shape.StyledPanel)
+        c = QVBoxLayout(q)
+        c.setContentsMargins(14, 12, 14, 14)
+        c.setSpacing(10)
+        h = QHBoxLayout()
+        h.setSpacing(14)
+        i = QLabel()
+        i.setPixmap(QIcon.fromTheme(icone).pixmap(32, 32))
+        r = QLabel(f"<b>{nome}</b><br>{texto}")
+        r.setWordWrap(True)
+        h.addWidget(i, 0, Qt.AlignmentFlag.AlignTop)
+        h.addWidget(r, 1)
+        c.addLayout(h)
+        v.addWidget(q)
+        return c, r
+
+    @staticmethod
+    def campo(form, rotulo, exemplo="", valor="", senha=False):
+        e = QLineEdit(valor)
+        e.setPlaceholderText(exemplo)
+        e.setMaximumWidth(380)
+        if senha:
+            e.setEchoMode(QLineEdit.EchoMode.Password)
+        form.addRow(rotulo, e)
+        return e
+
+    @staticmethod
+    def formulario():
+        w = QWidget()
+        f = QFormLayout(w)
+        f.setContentsMargins(46, 0, 0, 0)
+        f.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+        f.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        return w, f
+
+    @staticmethod
+    def dominio_atual():
+        try:
+            return Path("/var/lib/distro/empresa.nome").read_text().strip()
+        except OSError:
+            return ""
+
+    def pg_empresa(self):
+        w, v = self.folha()
+        v.addWidget(titulo("Conectar à empresa", "Para computadores de trabalho. Em casa, você não precisa de nada desta página."))
+        self.t_emp = Tarefa()
+
+        # Domínio
+        c, self.r_dom = self.quadro(v, "network-server", "Domínio", "")
+        self.f_dom, f = self.formulario()
+        self.e_dom = self.campo(f, "Domínio", "empresa.local")
+        self.e_pc = self.campo(f, "Nome deste computador", valor=os.uname().nodename.split(".")[0])
+        self.linhas_entrar = [self.e_dom, self.e_pc]
+        self.e_usr = self.campo(f, "Usuário do domínio", "administrator")
+        self.e_sen = self.campo(f, "Senha", senha=True)
+        self.c_mais = QCheckBox("Mais opções")
+        f.addRow("", self.c_mais)
+        self.e_dns = self.campo(f, "IP do servidor", "Só se o domínio não for encontrado")
+        self.e_ou = self.campo(f, "Unidade (OU)", "Estações")
+        self.e_adm = self.campo(f, "Grupo de administradores", "Vazio: ninguém do domínio", "Domain Admins")
+        self.linhas_mais = [self.e_dns, self.e_ou, self.e_adm]
+        self.nota_dns = QLabel("O IP fica gravado na conexão de rede em uso. Em um notebook que usa essa mesma conexão fora da empresa, deixe em branco.")
+        self.nota_dns.setWordWrap(True)
+        f.addRow("", self.nota_dns)
+        self.c_mais.toggled.connect(lambda _=False: self.mostrar_dominio())
+        self.b_dom = QPushButton()
+        self.b_dom.clicked.connect(self.mudar_dominio)
+        f.addRow("", self.b_dom)
+        f.setAlignment(self.b_dom, Qt.AlignmentFlag.AlignLeft)
+        c.addWidget(self.f_dom)
+        self.form_dom = f
+        self.mostrar_dominio()
+
+        # Pastas
+        c, _ = self.quadro(v, "folder-network", "Pastas da rede",
+                           "Uma por linha. Elas aparecem na lateral do gerenciador de arquivos para todos os usuários deste computador.")
+        cx, f = self.formulario()
+        try:
+            atuais = [x for x in Path("/etc/distro/pastas-da-rede").read_text().splitlines() if x.startswith("smb://")]
+        except OSError:
+            atuais = []
+        self.e_pastas = QPlainTextEdit("\n".join(x.replace("smb:", "", 1).replace("/", "\\") for x in atuais))
+        self.e_pastas.setPlaceholderText("\\\\servidor\\compras\n\\\\servidor\\modelos")
+        self.e_pastas.setAccessibleName("Pastas da rede")
+        self.e_pastas.setFixedHeight(74)
+        self.e_pastas.setMaximumWidth(520)
+        self.e_pastas.setTabChangesFocus(True)
+        f.addRow(self.e_pastas)
+        b = QPushButton("Salvar pastas")
+        b.clicked.connect(lambda: self.empresa("pastas", {"pastas": self.e_pastas.toPlainText().splitlines()}, "Salvando…",
+                                               lambda: disparar("/usr/lib/distro/pastas-da-rede")))
+        f.addRow(b)
+        f.setAlignment(b, Qt.AlignmentFlag.AlignLeft)
+        c.addWidget(cx)
+        botoes = [b]
+
+        self.linha(v, "printer", "Impressoras da rede", "Adicione a impressora pelo endereço dela ou do servidor.", "Adicionar",
+                   lambda: disparar("systemsettings", "kcm_printer_manager"))
+
+        # GLPI
+        c, _ = self.quadro(v, "view-list-details", "Inventário do GLPI",
+                           "Envia ao servidor da empresa os dados deste computador: peças, número de série, programas instalados e usuários.")
+        cx, f = self.formulario()
+        self.e_glpi = self.campo(f, "Endereço do GLPI", "https://glpi.empresa.com.br")
+        self.e_tag = self.campo(f, "Etiqueta", "Opcional: filial ou setor")
+        h = QHBoxLayout()
+        b1 = QPushButton("Instalar agente")
+        b1.clicked.connect(lambda: self.empresa("glpi", {"servidor": self.e_glpi.text(), "etiqueta": self.e_tag.text()}, "Instalando o agente…",
+                                                lambda: self.b_glpi.setVisible(True)))
+        self.b_glpi = QPushButton("Remover")
+        self.b_glpi.setAccessibleName("Remover o agente do GLPI")
+        self.b_glpi.clicked.connect(lambda: self.empresa("glpi-remover", {}, "Removendo…", lambda: self.b_glpi.setVisible(False)))
+        self.b_glpi.setVisible(shutil.which("glpi-agent") is not None)
+        h.addWidget(b1)
+        h.addWidget(self.b_glpi)
+        h.addStretch()
+        f.addRow("", h)
+        c.addWidget(cx)
+        self.botoes_emp = botoes + [self.b_dom, b1, self.b_glpi]
+        v.addStretch()
+
+        # o andamento fica fixo embaixo, fora da rolagem
+        fora = QWidget()
+        g = QVBoxLayout(fora)
+        g.setContentsMargins(0, 0, 0, 0)
+        g.setSpacing(0)
+        rol = QScrollArea()
+        rol.setWidgetResizable(True)
+        rol.setFrameShape(QFrame.Shape.NoFrame)
+        rol.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        rol.setWidget(w)
+        g.addWidget(rol, 1)
+        self.t_emp.layout().setContentsMargins(34, 10, 34, 14)
+        g.addWidget(self.t_emp)
+        return fora
+
+    def mostrar_dominio(self):
+        dom = self.dominio_atual()
+        for e in self.linhas_entrar:
+            self.form_dom.setRowVisible(e, not dom)
+        self.form_dom.setRowVisible(self.c_mais, not dom)
+        for e in self.linhas_mais + [self.nota_dns]:
+            self.form_dom.setRowVisible(e, not dom and self.c_mais.isChecked())
+        self.b_dom.setText("Sair do domínio" if dom else "Entrar no domínio")
+        self.r_dom.setText(f"<b>Domínio</b><br>Este computador faz parte de <b>{html.escape(dom)}</b>. Para sair, informe quem pode remover "
+                           "computadores do domínio; sem acesso ao servidor, deixe em branco." if dom else
+                           "<b>Domínio</b><br>Entre no computador com o usuário e a senha da empresa. Funciona com Active Directory e Samba.")
+
+    def mudar_dominio(self):
+        d = {"usuario": self.e_usr.text(), "senha": self.e_sen.text()}
+        if self.dominio_atual():
+            r = QMessageBox.question(self, NOME, "Sair do domínio? Os usuários da empresa deixam de entrar neste computador. Os arquivos deles continuam em /home.")
+            if r != QMessageBox.StandardButton.Yes:
+                return
+            acao, texto = "sair", "Saindo do domínio…"
+        else:
+            d.update(dominio=self.e_dom.text(), computador=self.e_pc.text(), admins=self.e_adm.text())
+            if self.c_mais.isChecked():
+                d.update(dns=self.e_dns.text(), ou=self.e_ou.text())
+            acao, texto = "entrar", "Entrando no domínio…"
+        self.empresa(acao, d, texto, self.mostrar_dominio)
+        self.e_sen.clear()
+
+    def empresa(self, acao, dados, texto, ao_dar_certo):
+        for b in self.botoes_emp:
+            b.setEnabled(False)
+
+        def fim(codigo):
+            for b in self.botoes_emp:
+                b.setEnabled(True)
+            linhas = self.t_emp.log.toPlainText().splitlines()
+            erro = next((x[6:] for x in reversed(linhas) if x.startswith("ERRO: ")), None)
+            aviso = next((x[7:] for x in reversed(linhas) if x.startswith("AVISO: ")), None)
+            if codigo == 0:
+                if aviso:
+                    self.t_emp.rotulo.setText(self.t_emp.rotulo.text() + "\nAtenção: " + aviso)
+                ao_dar_certo()
+            elif codigo in (126, 127) and not erro:
+                self.t_emp.rotulo.setText("Nada foi alterado.")
+            else:
+                self.t_emp.rotulo.setText(erro or "Não deu certo. Abra os detalhes para ver o motivo.")
+
+        self.t_emp.rodar(texto, ["pkexec", "/usr/lib/distro/empresa", acao], fim, json.dumps(dados))
+
+
 def icone_no_pendrive():
     """Na sessão do pendrive, coloca o ícone Instalar na área de trabalho."""
     r = subprocess.run(["xdg-user-dir", "DESKTOP"], capture_output=True, text=True)
@@ -615,7 +815,7 @@ def main():
         exe = resto[0] if resto else ""
     if primeira and not PENDRIVE:
         Janela.lembrar(False)   # abre sozinho só na primeira vez
-    j = Janela(exe)
+    j = Janela(exe, "empresa" if "--empresa" in arg else "inicio")
     j.show()
     return app.exec()
 
