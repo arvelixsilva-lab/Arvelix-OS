@@ -57,7 +57,9 @@ jobs:
           apt-get install -y -qq --reinstall base-files >/dev/null; . /etc/os-release; [ "$ID_LIKE" = debian ]   # o nome resiste à atualização do Debian
           apt-get purge -y -qq arvelix-base >/dev/null; grep '^NAME="Debian' /etc/os-release
       - name: Procurar e instalar pela Central
+        shell: bash
         run: |
+          nega() { if "$@"; then echo "::error::deveria ter recusado: $*"; exit 1; fi; }
           apt-get update -qq   # agora com o catálogo de programas, que vem com o appstream
           mkdir -p /var/lib/flatpak/appstream/flathub/x86_64/active
           wget -q -O /var/lib/flatpak/appstream/flathub/x86_64/active/appstream.xml.gz https://dl.flathub.org/repo/appstream/x86_64/appstream.xml.gz
@@ -68,9 +70,10 @@ jobs:
           distro-procurar --tecnicos maven | python3 -c "import json,sys; assert json.load(sys.stdin)['debian'][0]['id']=='deb:maven'"
           P=/usr/lib/distro/programa
           $P instalar galculator > p.log 2>&1 || { cat p.log; exit 1; }
-          command -v galculator; ! $P remover bash; ! $P instalar 'galculator-'; ! $P instalar naoexiste-xyz
+          command -v galculator; nega $P remover bash; nega $P instalar 'galculator-'; nega $P instalar naoexiste-xyz
           $P remover galculator > p.log 2>&1 || { cat p.log; exit 1; }
-          ! command -v galculator
+          nega command -v galculator
+          apt-cache policy arc-kde materia-kde orchis-kde kwin-decoration-oxygen plasma-theme-oxygen kwin-style-aurorae
       - name: Conferir a vitrine no Flathub
         run: |
           ruins=0
