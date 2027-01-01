@@ -14,10 +14,13 @@ jobs:
           export HOME=/tmp/h DISPLAY=:5; Xvfb :5 -screen 0 1000x640x24 >/dev/null 2>&1 & sleep 2; export HOME=/tmp/h DISPLAY=:5; openbox >/dev/null 2>&1 & sleep 1
           distro-site criar Sem http://localhost:8099/; distro-site criar --barra Com http://localhost:8099/
           f(){ xwd -root -silent | convert xwd:- -resize 500x -colors 32 PNG8:/tmp/$1.png; }
-          dbus-run-session distro-site abrir sem >/tmp/ff.log 2>&1 & sleep 25; f a
-          for w in $(xdotool search --onlyvisible --name Escola); do xprop -id $w WM_CLASS _NET_WM_NAME; done
-          xdotool mousemove 300 150 click 1; sleep 5; f b
-          xdotool key ctrl+w; sleep 2; xdotool key ctrl+l; sleep 2; f c; xdotool key Escape
-          distro-site abrir sem >/dev/null 2>&1 & sleep 6; echo "janelas depois de abrir de novo: $(xdotool search --onlyvisible --name Escola | wc -l)"
-          pkill firefox; sleep 3; dbus-run-session distro-site abrir com >/dev/null 2>&1 & sleep 20; f d
-          for i in a b c d; do echo "IMG $i $(base64 -w0 /tmp/$i.png)"; done; tail -5 /tmp/ff.log
+          cat > /tmp/r.sh <<'X'
+          f(){ xwd -root -silent | convert xwd:- -resize 500x -colors 32 PNG8:/tmp/$1.png; }
+          distro-site abrir sem >/tmp/ff.log 2>&1 & sleep 25; f a
+          distro-site abrir sem; echo "codigo da segunda abertura: $?"; sleep 6
+          echo "janelas: $(xdotool search --onlyvisible --name Escola | wc -l)"; xdotool search --onlyvisible --name Escola | while read w; do xprop -id $w WM_CLASS; done; f b
+          xdotool key ctrl+l; sleep 2; f c
+          distro-site abrir com >/dev/null 2>&1 & sleep 20; echo "com o outro site: $(xdotool search --onlyvisible --name Escola | wc -l)"; xdotool search --onlyvisible --name Escola | while read w; do xprop -id $w WM_CLASS; done; f d
+          X
+          sed -i 's/^          //' /tmp/r.sh; dbus-run-session bash /tmp/r.sh
+          for i in a b c d; do echo "IMG $i $(base64 -w0 /tmp/$i.png)"; done

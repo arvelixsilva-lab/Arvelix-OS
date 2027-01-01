@@ -48,6 +48,7 @@ CSS = """:root:not(:has(.tabbrowser-tab ~ .tabbrowser-tab)) #TabsToolbar { visib
 """
 CSS_SEM_BARRA = """/* Ctrl+L mostra o endereço; com mais de uma aba aberta, ele fica à vista */
 :root:not(:has(.tabbrowser-tab ~ .tabbrowser-tab)) #nav-bar:not(:focus-within) { max-height: 0 !important; min-height: 0 !important; overflow: hidden !important; border: 0 !important; padding: 0 !important; }
+:root:not(:has(.tabbrowser-tab ~ .tabbrowser-tab)) #nav-bar:not(:focus-within) #urlbar { opacity: 0 !important; pointer-events: none !important; }
 """
 
 
