@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Pastas da rede da empresa
+Exec=/usr/lib/distro/pastas-da-rede
+TryExec=/usr/lib/distro/pastas-da-rede
+NoDisplay=true
+OnlyShowIn=KDE;
+X-KDE-autostart-phase=2

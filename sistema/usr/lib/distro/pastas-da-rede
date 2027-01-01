@@ -1,0 +1,65 @@
+#!/usr/bin/python3
+"""Põe as pastas de /etc/distro/pastas-da-rede na lateral do gerenciador de arquivos deste usuário.
+
+Só mexe nos itens que ele mesmo criou. Espera o Plasma criar a lista padrão antes: sem isso,
+os atalhos de sempre (Pasta pessoal, Documentos, Lixeira) ficariam de fora.
+"""
+import os
+import sys
+import time
+from pathlib import Path
+from urllib.parse import quote, unquote
+from xml.dom import minidom
+
+ORIGEM = Path("/etc/distro/pastas-da-rede")
+LISTA = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "user-places.xbel"
+MARCA = "arvelix-empresa"
+
+
+def main():
+    try:
+        pastas = [x.strip() for x in ORIGEM.read_text().splitlines() if x.startswith("smb://")]
+    except OSError:
+        pastas = []
+    if not pastas and not LISTA.exists():
+        return 0
+    for _ in range(60):
+        if LISTA.exists() and LISTA.stat().st_size:
+            break
+        time.sleep(2)
+    else:
+        return 0
+    doc = minidom.parse(str(LISTA))
+    raiz = doc.documentElement
+    antes = raiz.toxml()
+    for b in list(raiz.getElementsByTagName("bookmark")):
+        if any((i.firstChild and i.firstChild.nodeValue or "").startswith(MARCA) for i in b.getElementsByTagName("ID")):
+            b.parentNode.removeChild(b)
+
+    def no(pai, nome, texto=None, **atributos):
+        e = doc.createElement(nome)
+        for k, v in atributos.items():
+            e.setAttribute(k, v)
+        if texto:
+            e.appendChild(doc.createTextNode(texto))
+        pai.appendChild(e)
+        return e
+
+    for i, p in enumerate(pastas):
+        servidor, _, caminho = p[6:].partition("/")
+        b = no(raiz, "bookmark", href="smb://" + servidor + "/" + quote(unquote(caminho)))
+        no(b, "title", f"{unquote(caminho).split('/')[-1]} ({servidor.split('.')[0]})")
+        info = no(b, "info")
+        no(no(info, "metadata", owner="http://freedesktop.org"), "bookmark:icon", name="folder-network")
+        m = no(info, "metadata", owner="http://www.kde.org")
+        no(m, "ID", f"{MARCA}/{i}")
+        no(m, "isSystemItem", "false")
+    if raiz.toxml() != antes:
+        novo = LISTA.with_name(LISTA.name + ".novo")
+        novo.write_text(doc.toxml(), encoding="utf-8")
+        novo.replace(LISTA)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

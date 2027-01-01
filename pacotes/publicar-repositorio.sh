@@ -17,11 +17,19 @@ apt-ftparchive -o APT::FTPArchive::Release::Origin=Arvelix -o APT::FTPArchive::R
 gpg --batch --yes -u "$esperada" --clearsign -o dists/estavel/InRelease dists/estavel/Release
 gpg --batch --yes -u "$esperada" -abo dists/estavel/Release.gpg dists/estavel/Release
 cp "$CHAVE" arvelix.asc; touch .nojekyll
+# Galeria: as miniaturas que o próprio sistema usa
+G=$(mktemp -d); dpkg-deb -x pool/main/arvelix-temas_*.deb "$G"; dpkg-deb -x pool/main/arvelix-fotos_*.deb "$G"
+mkdir -p temas; cp "$G"/usr/share/distro/temas/*.png temas/; cp "$G/usr/share/doc/arvelix-fotos/CREDITOS.txt" creditos-fotos.txt
+galeria=$(grep -v '^#' "$G/usr/share/distro/temas.conf" | while IFS='|' read -r id nome _; do
+    [ -z "$id" ] || for m in claro escuro; do echo "<figure><img loading=\"lazy\" src=\"temas/$id-$m.png\" alt=\"Tema $nome, $m\"><figcaption>$nome, $m</figcaption></figure>"; done; done)
+rm -rf "$G"
 cat > index.html <<H
 <!DOCTYPE html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>$NOME: atualizações</title>
-<body style="font:16px/1.6 system-ui;max-width:42rem;margin:3rem auto;padding:0 1rem"><h1>$NOME</h1>
+<body style="font:16px/1.6 system-ui;max-width:62rem;margin:3rem auto;padding:0 1rem"><style>.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));gap:1rem}figure{margin:0}img{width:100%;border-radius:.6rem;display:block}</style><h1>$NOME</h1>
 <p>Este endereço entrega as atualizações do sistema. Quem usa o $NOME não precisa fazer nada: elas aparecem no Discover.</p>
 <p>Chave de assinatura: <a href="arvelix.asc">arvelix.asc</a><br><code>$esperada</code></p>
-<p><a href="https://github.com/arvelixsilva-lab/Arvelix-OS">Código do projeto</a></p></body></html>
+<p><a href="https://github.com/arvelixsilva-lab/Arvelix-OS">Código do projeto</a></p>
+<h2>Temas</h2><div class="g">$galeria</div>
+<p><a href="creditos-fotos.txt">Créditos e licenças das fotos</a></p></body></html>
 H
 echo "Repositório montado com $(ls pool/main | wc -l) pacotes."

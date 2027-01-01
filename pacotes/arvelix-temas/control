@@ -5,6 +5,8 @@ Maintainer: Arvelix OS <arvelixsilva-lab@users.noreply.github.com>
 Homepage: https://github.com/arvelixsilva-lab/Arvelix-OS
 Section: kde
 Priority: optional
-Depends: plasma-workspace, libglib2.0-bin
+Depends: arvelix-fotos, plasma-workspace, libglib2.0-bin
+Recommends: papirus-icon-theme, bibata-cursor-theme
 Description: temas, papéis de parede e logotipo do Arvelix OS
- Seis temas em versão clara e escura, com cores e papéis de parede próprios.
+ Mais de vinte temas em versão clara e escura, com cores próprias, e troca
+ automática entre dia e noite.

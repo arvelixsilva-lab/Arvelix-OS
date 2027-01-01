@@ -1,0 +1,11 @@
+[Unit]
+Description=Claro de dia, escuro à noite
+
+[Timer]
+OnCalendar=*-*-* 06:00
+OnCalendar=*-*-* 18:00
+OnStartupSec=25s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

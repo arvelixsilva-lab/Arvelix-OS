@@ -1,0 +1,10 @@
+#!/bin/sh
+# Lado dos botões de fechar, maximizar e minimizar:  distro-janelas direita | esquerda
+case "$1" in
+    direita) e=M; d=IAX ;;
+    esquerda) e=XIA; d=M ;;
+    *) echo "uso: distro-janelas direita|esquerda" >&2; exit 2 ;;
+esac
+kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key ButtonsOnLeft "$e"
+kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key ButtonsOnRight "$d"
+gdbus call --session --dest org.kde.KWin --object-path /KWin --method org.kde.KWin.reconfigure >/dev/null

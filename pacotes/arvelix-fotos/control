@@ -1,0 +1,10 @@
+Package: arvelix-fotos
+Version: @VER@
+Architecture: all
+Maintainer: Arvelix OS <arvelixsilva-lab@users.noreply.github.com>
+Homepage: https://github.com/arvelixsilva-lab/Arvelix-OS
+Section: kde
+Priority: optional
+Description: fotos do Brasil usadas nos temas do Arvelix OS
+ Paisagens e bichos brasileiros, de autores do Wikimedia Commons, com
+ licenças CC BY e CC BY-SA. Créditos em /usr/share/doc/arvelix-fotos.

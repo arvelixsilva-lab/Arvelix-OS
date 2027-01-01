@@ -1,8 +1,12 @@
 FOTOS REAIS COMO PAPEL DE PAREDE
 
+As fotos que já vêm no sistema estão em lista.conf e são baixadas do Wikimedia Commons na
+construção (baixar.sh), para a pasta baixadas/. Para acrescentar uma: inclua a linha em lista.conf,
+aumente a VERSAO e crie o tema em ../temas.conf. Só valem fotos livres, com autor e licença anotados.
+
 1) Trocar o desenho de um tema por uma foto
    Salve aqui com o nome TEMA-claro.jpg e, se tiver, TEMA-escuro.jpg
-   Temas: arara, litoral, chapada, amazonia, cruzeiro, calcadao
+   Temas: veja a primeira coluna de ../temas.conf
    Exemplo: litoral-claro.jpg (dia) e litoral-escuro.jpg (noite)
    Sem a versão escura, o sistema escurece a clara sozinho.
 

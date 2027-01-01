@@ -32,25 +32,35 @@ mover() { # pacote caminho...
 mover iso etc/calamares usr/lib/live usr/lib/distro/instalador usr/share/applications/distro-instalar.desktop
 mover arvelix-grub-btrfs etc/grub.d/41_snapshots-btrfs etc/default/grub-btrfs usr/bin/grub-btrfsd \
     'usr/lib/systemd/system/grub-btrfsd.service*' usr/share/doc/grub-btrfs
+# As fotos vão num pacote com versão própria: pesam dezenas de MB e quase nunca mudam
+mapfile -t FOTOS < <(grep -v '^#' marca/fotos/lista.conf | cut -d'|' -f1 | sed 's/-[a-z]*$//' | sort -u)
+VER_FOTOS="1.$(sed -n 's/^# VERSAO=//p' marca/fotos/lista.conf)"
+for f in "${FOTOS[@]}"; do mover arvelix-fotos "usr/share/wallpapers/distro-$f-*"; done
+mover arvelix-fotos usr/share/doc/arvelix-fotos
 mover arvelix-temas usr/share/wallpapers usr/share/plasma usr/share/color-schemes usr/share/icons usr/share/pixmaps \
     usr/share/distro/temas usr/share/distro/temas.conf usr/share/distro/identidade usr/share/distro/logo-inicio.png \
-    usr/share/doc/distro usr/bin/distro-tema
+    usr/bin/distro-tema usr/bin/distro-janelas usr/lib/systemd/user
 mover arvelix-bem-vindo usr/bin/distro-bem-vindo usr/share/applications etc/xdg/autostart usr/share/polkit-1 \
-    usr/lib/distro/compartilhar usr/lib/distro/instalar-nvidia
+    usr/lib/distro/compartilhar usr/lib/distro/instalar-nvidia \
+    usr/lib/distro/empresa usr/lib/distro/pastas-da-rede
 mv "$R" "$T/arvelix-base"
 
-for p in arvelix-base arvelix-temas arvelix-bem-vindo arvelix-grub-btrfs; do
+for p in arvelix-base arvelix-temas arvelix-fotos arvelix-bem-vindo arvelix-grub-btrfs; do
+    V=$VER; [ $p != arvelix-fotos ] || V=$VER_FOTOS
     D="$T/$p"; mkdir -p "$D/DEBIAN"
     find "$D" -type d -empty -not -path "$D/DEBIAN" -delete
-    sed "s|@VER@|$VER|g" "pacotes/$p/control" > "$D/DEBIAN/control"
-    echo "Installed-Size: $(du -sk --exclude=DEBIAN "$D" | cut -f1)" >> "$D/DEBIAN/control"
+    sed "s|@VER@|$V|g" "pacotes/$p/control" > "$D/DEBIAN/control"
+    echo "Installed-Size: $(du -sk --apparent-size --exclude=DEBIAN "$D" | cut -f1)" >> "$D/DEBIAN/control"
     for s in preinst postinst prerm postrm; do
         [ ! -f "pacotes/$p/$s" ] || install -m755 "pacotes/$p/$s" "$D/DEBIAN/$s"
     done
     (cd "$D" && find etc -type f 2>/dev/null | sort | sed 's|^|/|') > "$D/DEBIAN/conffiles" || true
     [ -s "$D/DEBIAN/conffiles" ] || rm "$D/DEBIAN/conffiles"
     find "$D" -type d -exec chmod 755 {} +
-    dpkg-deb --root-owner-group -Zxz --build "$D" "$SAIDA/${p}_${VER}_all.deb" >/dev/null
-    echo "    $(basename "$SAIDA"/"$p"_*.deb)  $(du -h "$SAIDA/${p}_${VER}_all.deb" | cut -f1)"
+    if [ $p = arvelix-fotos ]; then   # mesma versão, mesmo arquivo: datas fixas e sem recompactar JPEG
+        export SOURCE_DATE_EPOCH=1798761600; find "$D" -exec touch -hd "@$SOURCE_DATE_EPOCH" {} +
+        dpkg-deb --root-owner-group -Zxz -z0 --build "$D" "$SAIDA/${p}_${V}_all.deb" >/dev/null; unset SOURCE_DATE_EPOCH
+    else dpkg-deb --root-owner-group -Zxz --build "$D" "$SAIDA/${p}_${V}_all.deb" >/dev/null; fi
+    echo "    $(basename "$SAIDA"/"$p"_*.deb)  $(du -h "$SAIDA/${p}_${V}_all.deb" | cut -f1)"
 done
 if [ -n "$SO_ISO" ]; then mkdir -p "$SO_ISO"; cp -a "$T/iso/." "$SO_ISO/"; fi
