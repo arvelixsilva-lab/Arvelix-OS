@@ -1,0 +1,92 @@
+name: Pacotes do Arvelix
+
+# Em pull requests, só monta e confere. Na main, também assina e publica no GitHub Pages.
+on:
+  push:
+    branches: [main]
+    paths: ["sistema/**", "marca/**", "modelos/**", "pacotes/**", "distro.conf", "montar-arquivos.sh", ".github/workflows/pacotes.yml"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pacotes-${{ github.ref }}
+
+jobs:
+  montar:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    outputs:
+      publicar: ${{ steps.decidir.outputs.publicar }}
+    steps:
+      - name: Ferramentas
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq git ca-certificates imagemagick librsvg2-bin shellcheck python3 python3-yaml apt-utils >/dev/null
+      - uses: actions/checkout@v7
+      - name: Conferir os scripts
+        run: |
+          git config --global --add safe.directory "$PWD"
+          shellcheck -S warning -e SC2044,SC2054 construir.sh montar-arquivos.sh auto/* config/hooks/normal/* pacotes/*.sh pacotes/*/p*inst pacotes/*/postrm
+          python3 -m py_compile sistema/usr/bin/distro-bem-vindo
+          for f in sistema/etc/calamares/settings.conf sistema/etc/calamares/modules/*.conf; do python3 -c "import sys,yaml; yaml.safe_load(open(sys.argv[1]))" "$f"; done
+      - name: Montar os pacotes
+        run: |
+          . ./distro.conf
+          ./pacotes/construir-pacotes.sh "$VERSAO+$(TZ=America/Sao_Paulo git log -1 --format=%cd --date=format-local:%Y%m%d.%H%M)" saida
+      - name: Instalar num Debian 13 de verdade
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get install -y -qq --no-install-recommends systemd-zram-generator sddm-theme-breeze firewalld ./saida/*.deb > instalar.log 2>&1 || { tail -40 instalar.log; exit 1; }
+          . /etc/os-release; echo "$PRETTY_NAME, build $BUILD_ID"; [ "$NAME" = "$(. ./distro.conf; echo "$NOME")" ]
+          test -f /usr/share/plymouth/themes/distro/watermark.png
+          dpkg --audit
+          apt-get install -y -qq --reinstall base-files >/dev/null; . /etc/os-release; [ "$ID_LIKE" = debian ]   # o nome resiste à atualização do Debian
+          apt-get purge -y -qq arvelix-base >/dev/null; grep '^NAME="Debian' /etc/os-release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pacotes
+          path: saida/*.deb
+      - id: decidir
+        env:
+          CHAVE: ${{ secrets.ARVELIX_GPG_KEY }}
+        run: |
+          if [ "$GITHUB_REF" = refs/heads/main ] && [ -n "$CHAVE" ] && [ -s pacotes/arvelix.asc ]; then
+            echo "publicar=sim" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Só montagem: publica na main quando houver a chave (secret ARVELIX_GPG_KEY e pacotes/arvelix.asc)."
+          fi
+
+  publicar:
+    needs: montar
+    if: needs.montar.outputs.publicar == 'sim'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.site.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: pacotes
+          path: saida
+      - name: Assinar e montar o repositório
+        env:
+          CHAVE: ${{ secrets.ARVELIX_GPG_KEY }}
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"; mkdir -m700 "$GNUPGHOME"
+          printf '%s\n' "$CHAVE" | gpg --batch --quiet --import
+          ./pacotes/publicar-repositorio.sh saida site
+          rm -rf "$GNUPGHOME"
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: site
+        uses: actions/deploy-pages@v5

@@ -1,0 +1,11 @@
+Package: arvelix-bem-vindo
+Version: @VER@
+Architecture: all
+Maintainer: Arvelix OS <arvelixsilva-lab@users.noreply.github.com>
+Homepage: https://github.com/arvelixsilva-lab/Arvelix-OS
+Section: utils
+Priority: optional
+Depends: python3, python3-pyqt6, arvelix-temas, pkexec, polkitd, xdg-user-dirs
+Recommends: flatpak, samba, firewalld
+Description: app de boas-vindas do Arvelix OS
+ Aparência, programas, drivers, restauração e compartilhamento em um só lugar.

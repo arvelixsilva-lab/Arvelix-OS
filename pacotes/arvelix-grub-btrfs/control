@@ -1,0 +1,13 @@
+Package: arvelix-grub-btrfs
+Version: @VER@
+Architecture: all
+Maintainer: Arvelix OS <arvelixsilva-lab@users.noreply.github.com>
+Homepage: https://github.com/arvelixsilva-lab/Arvelix-OS
+Section: admin
+Priority: optional
+Depends: grub-common, btrfs-progs, inotify-tools, gawk | mawk
+Conflicts: grub-btrfs
+Provides: grub-btrfs
+Description: pontos de restauração no menu do GRUB
+ Cópia do grub-btrfs 4.14 (https://github.com/Antynea/grub-btrfs, GPL-3) com
+ mensagens em português. O Debian 13 não tem este pacote.

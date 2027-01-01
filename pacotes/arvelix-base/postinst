@@ -1,0 +1,34 @@
+#!/bin/sh
+set -e
+[ "$1" = configure ] || exit 0
+
+# Tela de inicialização: o spinner do Plymouth com o nosso logotipo
+P=/usr/share/plymouth/themes
+if [ -d $P/spinner ]; then
+    N=$(mktemp -d)
+    cp -r $P/spinner/. "$N/"
+    mv "$N/spinner.plymouth" "$N/distro.plymouth"
+    sed -i "s|^Name=.*|Name=Arvelix|; s|themes/spinner|themes/distro|g; s/^WatermarkVerticalAlignment=.*/WatermarkVerticalAlignment=.38/" "$N/distro.plymouth"
+    cp /usr/share/distro/logo-inicio.png "$N/watermark.png"
+    if ! diff -rq "$N" $P/distro >/dev/null 2>&1; then
+        rm -rf $P/distro; cp -r "$N" $P/distro; chmod 755 $P/distro
+        if [ -z "$2" ] && command -v plymouth-set-default-theme >/dev/null; then plymouth-set-default-theme distro; fi
+        update-initramfs -u || true
+    fi
+    rm -rf "$N"
+fi
+
+# Fundo da tela de login, só se o usuário ainda não escolheu um
+S=/usr/share/sddm/themes/breeze
+if [ -d $S ] && [ ! -e $S/theme.conf.user ]; then
+    fundo=$(ls "/usr/share/wallpapers/distro-$(cat /usr/share/distro/identidade)-escuro/contents/images/"3840x2160.* | head -1)
+    printf '[General]\ntype=image\nbackground=%s\n' "$fundo" > $S/theme.conf.user
+fi
+
+systemctl enable distro-primeiro-ponto.timer >/dev/null 2>&1 || true
+
+# Em quem já tem o sistema instalado: endereço das atualizações e menu do GRUB
+if [ -n "$2" ] && [ ! -d /run/live/medium ]; then
+    [ ! -f /usr/share/distro/arvelix.sources ] || cp /usr/share/distro/arvelix.sources /etc/apt/sources.list.d/arvelix.sources
+    if [ -f /boot/grub/grub.cfg ] && command -v update-grub >/dev/null; then update-grub || true; fi
+fi

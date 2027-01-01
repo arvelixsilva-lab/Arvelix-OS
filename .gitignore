@@ -10,8 +10,14 @@
 /binary*
 /local/
 /config/includes.chroot/
+/config/packages.chroot/
+/saida/
 /config/binary
 /config/bootstrap
 /config/chroot
 /config/common
 /config/source
+
+# nunca enviar a chave privada
+*PRIVADA*
+*.key

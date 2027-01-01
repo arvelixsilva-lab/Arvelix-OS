@@ -34,7 +34,39 @@ Se parar com erro, o motivo está no fim do `build.log`.
 | Comandos rodados na construção | `config/hooks/normal/0500-distro.hook.chroot` |
 | Um `.deb` seu | coloque em `config/packages.chroot/` |
 
-O que está em `sistema/` é copiado para a raiz do sistema final.
+O que está em `sistema/` vai para a raiz do sistema final, dentro dos pacotes abaixo.
+
+## Pacotes e atualizações
+
+| Pacote | Conteúdo |
+|---|---|
+| `arvelix-base` | nome do sistema, padrões do Plasma, inicialização, pontos de restauração |
+| `arvelix-temas` | temas, papéis de parede, cores e logotipo |
+| `arvelix-bem-vindo` | app de boas-vindas |
+| `arvelix-grub-btrfs` | pontos de restauração no menu do GRUB |
+
+O instalador e os ajustes do pendrive não são pacotes: existem só na ISO.
+
+A cada mudança na `main`, o GitHub Actions monta os pacotes, instala num Debian 13 para conferir,
+assina e publica em `REPOSITORIO` (ver `distro.conf`). Quem usa o sistema recebe pelo Discover.
+
+### Ligar a publicação (uma vez só)
+
+1. Num Linux de confiança (o Debian do WSL serve), crie a chave:
+
+       export GNUPGHOME="$HOME/chave-arvelix"; mkdir -m700 "$GNUPGHOME"
+       gpg --batch --passphrase '' --quick-gen-key 'Arvelix OS <arvelixsilva-lab@users.noreply.github.com>' ed25519 sign never
+       gpg --armor --export > pacotes/arvelix.asc          # pública: vai para o projeto
+       gpg --armor --export-secret-keys > ~/arvelix-PRIVADA.asc
+
+2. No GitHub, em Settings > Secrets and variables > Actions, crie o secret `ARVELIX_GPG_KEY` com o
+   conteúdo de `~/arvelix-PRIVADA.asc`.
+3. Em Settings > Pages, escolha **GitHub Actions** em Source.
+4. Envie `pacotes/arvelix.asc` para a `main` e gere a ISO **depois disso**: é ela que leva a chave.
+
+Guarde a chave privada num pendrive fora do computador e apague o arquivo solto. Quem tiver a chave
+publica atualizações em nome do Arvelix. Se ela for perdida, os sistemas instalados deixam de receber
+atualizações até a pessoa instalar uma chave nova à mão.
 
 ## Btrfs e pontos de restauração
 

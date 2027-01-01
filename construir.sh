@@ -46,10 +46,11 @@ livre=$(df --output=avail -BG . | tail -1 | tr -dc 0-9)
 echo "==> Montando os arquivos do sistema"
 [ "${1:-}" != --limpar ] || lb clean --purge || true
 lb clean || true
-BUILD=$(date +%Y%m%d-%H%M)
-R=config/includes.chroot
-rm -rf "$R"; ./montar-arquivos.sh "$R"
-echo "BUILD_ID=$BUILD" >> "$R/usr/share/distro/os-release"
+BUILD=$(date +%Y%m%d.%H%M)
+rm -rf config/includes.chroot config/packages.chroot
+# Os arquivos do Arvelix entram como pacotes .deb, para quem instalou receber atualizações.
+# Só o instalador e os ajustes do pendrive são copiados direto para a imagem.
+./pacotes/construir-pacotes.sh "$VERSAO+$BUILD" config/packages.chroot config/includes.chroot
 echo "    identidade: $IDENTIDADE   build: $BUILD"
 
 echo "==> Construindo a ISO (de 30 a 90 minutos na primeira vez)"
