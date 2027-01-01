@@ -78,7 +78,7 @@ Rectangle {
                 ["Painel de Controle", "Configurações", "Procure pelo que você quer mudar: tela, som, impressora, Wi-Fi."],
                 ["Microsoft Store", "Discover", "A loja de programas. Ela também mostra as atualizações."],
                 ["Outlook", "Thunderbird", "E-mail e agenda, com Gmail, Outlook e contas da empresa."],
-                ["Programas .exe", "Bem-vindo", "Nem todos funcionam. Ao abrir um .exe, o sistema mostra as alternativas."]
+                ["Programas .exe", "Central Arvelix", "Nem todos funcionam. Ao abrir um .exe, o sistema mostra as alternativas."]
             ]
             Titulo { text: "O que você usava, e onde fica agora" }
             Corpo { text: "Clique no que você usava no Windows:" }
@@ -135,7 +135,7 @@ Rectangle {
                         Botao { rotulo: "Claro"; marcado: !aparencia.escuro; onClicado: { aparencia.escuro = false; raiz.ir(2) } }
                         Botao { rotulo: "Escuro"; marcado: aparencia.escuro; onClicado: { aparencia.escuro = true; raiz.ir(2) } }
                     }
-                    Corpo { font.pixelSize: 13; text: "São mais de vinte temas, com fotos reais. Escolha o seu depois, em Bem-vindo > Aparência." }
+                    Corpo { font.pixelSize: 13; text: "São mais de vinte temas, com fotos reais. Escolha o seu depois, na Central Arvelix > Aparência." }
                 }
             }
         }
@@ -144,7 +144,7 @@ Rectangle {
             indice: 3
             Titulo { text: "Seus programas em um clique" }
             Corpo { text: "<b>Já vêm prontos:</b> Firefox, LibreOffice, Thunderbird, VLC, leitor de PDF, fotos, câmera e scanner." }
-            Corpo { text: "<b>Para instalar quando quiser:</b> Chrome, WhatsApp, Spotify, Zoom, Telegram, AnyDesk, Discord, Steam e milhares de outros, pela loja ou em Bem-vindo > Programas." }
+            Corpo { text: "<b>Para instalar quando quiser:</b> Chrome, WhatsApp, Spotify, Zoom, Telegram, AnyDesk, Discord, Steam e milhares de outros, pela loja ou na Central Arvelix > Programas." }
             Corpo { text: "Nada de procurar instalador na internet: a loja baixa de um lugar conhecido e mantém tudo atualizado." }
         }
 
@@ -162,14 +162,14 @@ Rectangle {
             Corpo { text: "<b>Usuário da empresa:</b> entre no domínio, seja Active Directory ou Samba, sem usar o terminal." }
             Corpo { text: "<b>Pastas da rede:</b> as do servidor aparecem ao lado das suas." }
             Corpo { text: "<b>Inventário:</b> o agente do GLPI é instalado com um clique." }
-            Corpo { text: "Tudo fica em Bem-vindo > Conectar à empresa. Em casa, você pode ignorar essa página." }
+            Corpo { text: "Tudo fica na Central Arvelix > Conectar à empresa. Em casa, você pode ignorar essa página." }
         }
 
         Pagina {
             indice: 6
             Titulo { text: "Quando terminar" }
             Corpo { text: "<b>1.</b> Clique em Concluir, reinicie e retire o pendrive quando a tela apagar." }
-            Corpo { text: "<b>2.</b> Entre com a senha que você criou. O app Bem-vindo abre sozinho." }
+            Corpo { text: "<b>2.</b> Entre com a senha que você criou. A Central Arvelix abre sozinha." }
             Corpo { text: "<b>3.</b> Escolha um tema, instale seus programas e confira a impressora." }
             Corpo { text: "<b>Atalhos que continuam iguais:</b> tecla Windows abre o menu, Windows+E os arquivos, Windows+V a área de transferência, Windows+L bloqueia e Print Screen captura a tela." }
         }

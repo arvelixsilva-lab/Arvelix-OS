@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Bem-vindo
+Name=Central Arvelix
 Exec=distro-bem-vindo --primeira-vez
 Icon=distro-logo
 OnlyShowIn=KDE;

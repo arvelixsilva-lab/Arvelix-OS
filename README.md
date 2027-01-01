@@ -29,7 +29,8 @@ Se parar com erro, o motivo está no fim do `build.log`.
 | Logotipo e tema padrão (cruzeiro ou arara) | `IDENTIDADE` em `distro.conf` |
 | Temas e cores | `marca/temas.conf` e as funções `tema_*` em `marca/gerar-arte.py` |
 | Favoritos do menu iniciar | `sistema/etc/xdg/kicker-extra-favoritesrc` |
-| App de boas-vindas | `sistema/usr/bin/distro-bem-vindo` |
+| Central Arvelix (app de boas-vindas) | `sistema/usr/bin/distro-bem-vindo` |
+| Vitrine de programas | `sistema/usr/share/distro/programas.conf` |
 | Instalador | `sistema/etc/calamares/` e `sistema/usr/lib/distro/instalador` |
 | Comandos rodados na construção | `config/hooks/normal/0500-distro.hook.chroot` |
 | Um `.deb` seu | coloque em `config/packages.chroot/` |
@@ -43,7 +44,7 @@ O que está em `sistema/` vai para a raiz do sistema final, dentro dos pacotes a
 | `arvelix-base` | nome do sistema, padrões do Plasma, inicialização, pontos de restauração |
 | `arvelix-temas` | temas, desenhos, cores e logotipo |
 | `arvelix-fotos` | fotos do Brasil (Wikimedia Commons), com versão própria |
-| `arvelix-bem-vindo` | app de boas-vindas |
+| `arvelix-bem-vindo` | Central Arvelix: programas, aparência, manutenção e empresa |
 | `arvelix-grub-btrfs` | pontos de restauração no menu do GRUB |
 
 O instalador e os ajustes do pendrive não são pacotes: existem só na ISO.
@@ -75,7 +76,7 @@ O instalador usa Btrfs com `@`, `@home` e `@log`. Antes de mexer em pacotes, o s
 restauração (no máximo um a cada 6 horas) e guarda os 5 mais novos. O Timeshift cria mais um por semana.
 Para voltar:
 
-1. Sistema ligando: Bem-vindo > Drivers e segurança > Pontos de restauração.
+1. Sistema ligando: Central Arvelix > Drivers e segurança > Pontos de restauração.
 2. Sistema não liga: aperte F4 várias vezes ao iniciar, escolha "Pontos de restauração", entre e use o Timeshift para tornar a volta definitiva.
 
 Os arquivos em `/home` não voltam no tempo. Ponto de restauração não substitui backup.
@@ -89,7 +90,7 @@ Os arquivos em `/home` não voltam no tempo. Ponto de restauração não substit
 
 ## Conectar à empresa
 
-Em **Bem-vindo > Conectar à empresa** (auxiliar em `sistema/usr/lib/distro/empresa`):
+Em **Central Arvelix > Conectar à empresa** (auxiliar em `sistema/usr/lib/distro/empresa`):
 
 - **Domínio** Active Directory ou Samba, com `adcli` e `sssd`, baixados só na hora de usar. A senha passa pela
   entrada padrão: não aparece na lista de processos nem é gravada. Se algo falha no meio, tudo é desfeito.

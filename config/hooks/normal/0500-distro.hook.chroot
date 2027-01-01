@@ -52,7 +52,7 @@ for s in smbd nmbd samba-ad-dc winbind; do systemctl disable "$s" 2>/dev/null ||
 # Unidade do KDE que estoura o próprio limite de tempo e aparece como falha.
 systemctl --global disable drkonqi-coredump-pickup.service 2>/dev/null || true
 echo "$NAME" > /etc/issue.net
-printf '\n%s\nAjuda e configurações: abra o app "Bem-vindo" no menu iniciar.\n\n' "$PRETTY_NAME" > /etc/motd
+printf '\n%s\nAjuda e configurações: abra a "Central Arvelix" no menu iniciar.\n\n' "$PRETTY_NAME" > /etc/motd
 
 # O ícone "Install Debian" dá lugar ao nosso.
 rm -f /etc/xdg/autostart/calamares-desktop-icon.desktop
