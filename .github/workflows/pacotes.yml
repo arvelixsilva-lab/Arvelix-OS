@@ -56,6 +56,15 @@ jobs:
           du -sh /usr/share/wallpapers; identify /usr/share/wallpapers/distro-lencois-claro/contents/images/*
           apt-get install -y -qq --reinstall base-files >/dev/null; . /etc/os-release; [ "$ID_LIKE" = debian ]   # o nome resiste à atualização do Debian
           apt-get purge -y -qq arvelix-base >/dev/null; grep '^NAME="Debian' /etc/os-release
+      - name: Conferir a vitrine no Flathub
+        run: |
+          ruins=0
+          while IFS='|' read -r id _ _ _ d; do
+            case "$id" in ''|\#*) continue ;; esac
+            r=$(wget -q -O - --tries=3 --timeout=20 "https://flathub.org/api/v2/summary/$id" || true)
+            case "$r" in *download_size*) ;; *) echo "::error::$id não está no Flathub"; ruins=1 ;; esac
+          done < sistema/usr/share/distro/programas.conf
+          [ $ruins = 0 ]
       - uses: actions/upload-artifact@v7
         with:
           name: pacotes

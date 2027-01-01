@@ -101,6 +101,10 @@ install -Dm644 marca/logos/$IDENTIDADE.svg "$D/usr/share/icons/hicolor/scalable/
 install -Dm644 marca/logos/$IDENTIDADE.png "$D/usr/share/pixmaps/distro-logo.png"
 install -Dm644 marca/logos/$IDENTIDADE.png "$D/etc/calamares/branding/distro/logo.png"
 convert marca/fundos/$IDENTIDADE-escuro.png -resize 1200x -gravity center -crop 1000x360+0+0 +repage \( marca/logos/$IDENTIDADE.png -resize 270x \) -gravity center -composite "$D/etc/calamares/branding/distro/capa.png"
+# Abertura da Central Arvelix
+convert marca/fundos/$IDENTIDADE-escuro.png -crop 3840x1300+0+450 +repage -resize 1600x -strip -quality 88 "$D/usr/share/distro/faixa.jpg"
+# Fundo da apresentação do instalador: a arte escura do tema padrão, só o canto sem desenho atrás do texto
+convert marca/fundos/$IDENTIDADE-escuro.png -crop 1900x1069+0+1000 +repage -resize 1280x720! -fill '#070f26' -colorize 35 -quality 88 "$D/etc/calamares/branding/distro/fundo.jpg"
 convert marca/logos/$IDENTIDADE.png -resize 120x "$D/usr/share/distro/logo-inicio.png"
 # Dono correto (o projeto pode estar na pasta do usuário)
 [ "$(id -u)" != 0 ] || chown -R root:root "$D"

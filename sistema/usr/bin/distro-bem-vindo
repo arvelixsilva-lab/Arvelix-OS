@@ -1,19 +1,22 @@
 #!/usr/bin/python3
-"""App de boas-vindas: instalar, aparência, programas, drivers, atualização e restauração."""
+"""Central Arvelix: situação do sistema, vitrine de programas, aparência, manutenção e conexão à empresa."""
 import html
 import json
 import os
+import pwd
 import shutil
 import subprocess
 import sys
 import time
+import unicodedata
 from pathlib import Path
 
-from PyQt6.QtCore import QProcess, QProcessEnvironment, QSize, Qt
-from PyQt6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPixmap
+from PyQt6.QtCore import QPoint, QProcess, QProcessEnvironment, QRect, QSize, Qt, QTimer, QUrl
+from PyQt6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPalette, QPixmap
+from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QColorDialog, QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
-                             QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-                             QScrollArea, QStackedWidget, QTabBar, QToolButton, QVBoxLayout, QWidget)
+                             QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
+                             QScrollArea, QSizePolicy, QStackedWidget, QTabBar, QToolButton, QVBoxLayout, QWidget)
 
 NOME = "@NOME@"
 VERSAO = "@VERSAO@"
@@ -36,21 +39,203 @@ def ler_temas():
 
 
 
-# (nome, para que serve, id no Flathub)
-PROGRAMAS = [
-    ("Google Chrome", "Navegador", "com.google.Chrome"),
-    ("WhatsApp (ZapZap)", "Mensagens, app não oficial", "com.rtosta.zapzap"),
-    ("Telegram", "Mensagens", "org.telegram.desktop"),
-    ("Zoom", "Reuniões por vídeo", "us.zoom.Zoom"),
-    ("ONLYOFFICE", "Escritório com cara de Office", "org.onlyoffice.desktopeditors"),
-    ("Spotify", "Música", "com.spotify.Client"),
-    ("GIMP", "Edição de imagens", "org.gimp.GIMP"),
-    ("OBS Studio", "Gravar a tela e transmitir", "com.obsproject.Studio"),
-    ("Discord", "Voz e comunidades", "com.discordapp.Discord"),
-    ("Steam", "Jogos, demora na primeira vez", "com.valvesoftware.Steam"),
-    ("AnyDesk", "Acesso remoto", "com.anydesk.Anydesk"),
-    ("Bottles", "Abrir programas do Windows", "com.usebottles.bottles"),
-]
+def ler_programas():
+    """[(id, nome, descrição, categoria, destaque)] de /usr/share/distro/programas.conf"""
+    try:
+        linhas = Path("/usr/share/distro/programas.conf").read_text().splitlines()
+    except OSError:
+        return []
+    return [tuple(x.split("|")) for x in linhas if x.count("|") == 4 and not x.startswith("#")]
+
+
+# A Central tem visual próprio, escuro, igual ao do instalador: não muda com o tema escolhido.
+ESTILO = """
+* { color: #e8eefb; }
+QWidget#janela, QScrollArea, QWidget#folha, QStackedWidget, QWidget#fixo { background: #0a1430; }
+QMessageBox, QDialog { background: #101d40; }
+QListWidget { background: #070f26; border: none; padding: 6px; outline: none; }
+QListWidget::item { border-radius: 9px; padding: 9px 10px; margin: 2px 4px; color: #c3d0e8; }
+QListWidget::item:hover { background: #14234a; }
+QListWidget::item:selected { background: #1a7f95; color: white; }
+QFrame#cartao { background: #111e42; border: 1px solid #243d6b; border-radius: 12px; }
+QFrame#cartao:hover { border-color: #35609c; }
+QLabel, QCheckBox { background: transparent; }
+QLabel#fraco, QLabel:disabled, QCheckBox:disabled { color: #a7b7d4; }
+QLabel#marca { font-size: 17px; font-weight: bold; }
+QPushButton { background: #1b2f5c; border: 1px solid #35558c; border-radius: 9px; padding: 7px 14px; }
+QPushButton:hover { background: #26417a; }
+QPushButton:focus, QToolButton:focus, QLineEdit:focus, QPlainTextEdit:focus { border: 2px solid @COR_REALCE@; }
+QPushButton:checked, QPushButton#principal { background: #1a7f95; border-color: #2aa3b5; color: white; font-weight: 600; }
+QPushButton#principal:hover { background: #2092aa; }
+QPushButton:disabled, QPushButton#principal:disabled { background: #16233f; border-color: #24365a; color: #7f91b3; }
+QPushButton#acao { background: #111e42; border: 1px solid #243d6b; border-radius: 12px; text-align: left; }
+QPushButton#acao:hover { background: #182a58; border-color: #2aa3b5; }
+QPushButton#acao:focus { border: 2px solid @COR_REALCE@; }
+QPushButton#categoria { border-radius: 12px; padding: 5px 13px; }
+QCheckBox { spacing: 8px; }
+QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid #7f9bcb; border-radius: 4px; background: #0d1a3a; }
+QCheckBox::indicator:checked { background: #1a7f95; border-color: @COR_REALCE@; image: url(/usr/share/icons/breeze-dark/actions/16/checkmark.svg); }
+QCheckBox:focus { text-decoration: underline; }
+QToolButton { background: #111e42; border: 1px solid #243d6b; border-radius: 12px; padding: 6px; }
+QToolButton:hover { background: #182a58; }
+QToolButton:checked { background: #17456b; border: 2px solid @COR_REALCE@; }
+QToolButton::menu-indicator { image: none; }
+QLineEdit, QPlainTextEdit { background: #0d1a3a; border: 1px solid #35558c; border-radius: 9px; padding: 7px 10px; selection-background-color: #1a7f95; }
+QMenu { background: #14234a; border: 1px solid #35558c; padding: 5px; }
+QMenu::item { padding: 6px 18px; border-radius: 6px; }
+QMenu::item:selected { background: #1a7f95; }
+QTabBar::tab { background: transparent; color: #a7b7d4; padding: 9px 14px; border-bottom: 3px solid transparent; }
+QTabBar::tab:hover { color: white; }
+QTabBar::tab:selected { color: white; border-bottom-color: @COR_REALCE@; }
+QTabBar::tab:focus { background: #14234a; }
+QProgressBar { background: #16233f; border: none; border-radius: 4px; max-height: 8px; }
+QProgressBar::chunk { background: @COR_REALCE@; border-radius: 4px; }
+QScrollBar:vertical { background: transparent; width: 12px; margin: 2px; }
+QScrollBar::handle:vertical { background: #2b4470; border-radius: 4px; min-height: 40px; }
+QScrollBar::handle:vertical:hover { background: #3a5b92; }
+QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page { background: none; height: 0; }
+QToolTip { background: #14234a; border: 1px solid #35558c; }
+"""
+
+
+class Icones:
+    """Ícone de um programa: o do próprio sistema, o que a loja já baixou ou o do Flathub."""
+    pasta = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "central-arvelix"
+    rede = None
+
+    @classmethod
+    def por(cls, rotulo, ident, nome, lado=48):
+        for arq in (Path("/usr/share/icons/Papirus/64x64/apps", ident + ".svg"),
+                    Path("/var/lib/flatpak/appstream/flathub/x86_64/active/icons/128x128", ident + ".png"),
+                    cls.pasta / (ident + ".png")):
+            if arq.exists():
+                rotulo.setPixmap(QIcon(str(arq)).pixmap(lado, lado))
+                return
+        rotulo.setPixmap(cls.letra(nome, lado))
+        cls.rede = cls.rede or QNetworkAccessManager()
+        pedido = QNetworkRequest(QUrl(f"https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/{ident}.png"))
+        pedido.setTransferTimeout(15000)
+        r = cls.rede.get(pedido)
+
+        def chegou():
+            pm = QPixmap()
+            dados = bytes(r.readAll()) if r.error() == QNetworkReply.NetworkError.NoError else b""
+            if dados and len(dados) < 2_000_000 and pm.loadFromData(dados):
+                try:
+                    cls.pasta.mkdir(parents=True, exist_ok=True)
+                    (cls.pasta / (ident + ".png")).write_bytes(dados)
+                except OSError:
+                    pass
+                rotulo.setPixmap(pm.scaled(lado, lado, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+            r.deleteLater()
+        r.finished.connect(chegou)
+
+    @staticmethod
+    def letra(nome, lado):
+        pm = QPixmap(lado, lado)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(["#1a7f95", "#2f5fb3", "#7a4fb5", "#a8503c", "#2f7d55"][sum(map(ord, nome)) % 5]))
+        p.drawRoundedRect(0, 0, lado, lado, lado * .24, lado * .24)
+        f = p.font()
+        f.setPixelSize(int(lado * .5))
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(QColor("white"))
+        p.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, nome[0].upper())
+        p.end()
+        return pm
+
+
+class Faixa(QWidget):
+    """Abertura da tela inicial, com a arte do tema padrão."""
+
+    def __init__(self):
+        super().__init__()
+        self.arte = QPixmap("/usr/share/distro/faixa.jpg")
+        self.setMinimumHeight(210)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        forma = QPainterPath()
+        forma.addRoundedRect(0, 0, self.width(), self.height(), 16, 16)
+        p.setClipPath(forma)
+        p.fillRect(self.rect(), QColor("#0b1f4a"))
+        if not self.arte.isNull():
+            a = self.arte.scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+            p.drawPixmap(self.width() - a.width(), (self.height() - a.height()) // 2, a)
+        g = QLinearGradient(0, 0, self.width(), 0)      # escurece o lado do texto
+        g.setColorAt(0, QColor(7, 15, 38, 235))
+        g.setColorAt(.55, QColor(7, 15, 38, 150))
+        g.setColorAt(1, QColor(7, 15, 38, 0))
+        p.fillRect(self.rect(), g)
+        p.end()
+
+
+class Fluxo(QLayout):
+    """Itens lado a lado que passam para a linha de baixo quando não cabem."""
+
+    def __init__(self, pai=None, espaco=7):
+        super().__init__(pai)
+        self.itens = []
+        self.setContentsMargins(0, 0, 0, 0)
+        self.setSpacing(espaco)
+
+    def addItem(self, item):
+        self.itens.append(item)
+
+    def count(self):
+        return len(self.itens)
+
+    def itemAt(self, i):
+        return self.itens[i] if 0 <= i < len(self.itens) else None
+
+    def takeAt(self, i):
+        return self.itens.pop(i) if 0 <= i < len(self.itens) else None
+
+    def expandingDirections(self):
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, largura):
+        return self.arrumar(QRect(0, 0, largura, 0), False)
+
+    def setGeometry(self, area):
+        super().setGeometry(area)
+        self.arrumar(area, True)
+
+    def sizeHint(self):
+        return self.minimumSize()
+
+    def minimumSize(self):
+        m = QSize()
+        for i in self.itens:
+            m = m.expandedTo(i.minimumSize())
+        return m
+
+    def arrumar(self, area, aplicar):
+        x, y, alto = area.x(), area.y(), 0
+        for i in self.itens:
+            t = i.sizeHint()
+            if x > area.x() and x + t.width() > area.right() + 1:
+                x, y, alto = area.x(), y + alto + self.spacing(), 0
+            if aplicar:
+                i.setGeometry(QRect(QPoint(x, y), t))
+            x += t.width() + self.spacing()
+            alto = max(alto, t.height())
+        return y + alto - area.y()
+
+
+def fraco(texto):
+    r = QLabel(texto)
+    r.setObjectName("fraco")
+    r.setWordWrap(True)
+    return r
 
 
 def titulo(texto, sub=None):
@@ -65,9 +250,7 @@ def titulo(texto, sub=None):
     t.setFont(f)
     v.addWidget(t)
     if sub:
-        s = QLabel(sub)
-        s.setWordWrap(True)
-        v.addWidget(s)
+        v.addWidget(fraco(sub))
     return caixa
 
 
@@ -98,7 +281,7 @@ def miniatura(caminho, w=250, h=140, raio=10):
 def amostra_icones(pasta, w=196, h=110):
     """Quatro ícones conhecidos do conjunto, para comparar antes de escolher."""
     pm = QPixmap(w, h)
-    pm.fill(QApplication.palette().base().color())
+    pm.fill(QColor("#eef2f8"))
     p = QPainter(pm)
     for i, nomes in enumerate((("folder", "inode-directory"), ("internet-web-browser",), ("system-file-manager",), ("preferences-system",))):
         for nome in nomes:
@@ -117,7 +300,7 @@ def miniatura_barra(estilo, w=196, h=110):
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QApplication.palette().window())
+    p.setBrush(QColor("#eef0f2"))
     cores = ["#1467e6", "#3daee9", "#ff7139", "#1d99f3", "#27ae60"]
     larg = len(cores) * 20 - 6
     y = h - 20
@@ -201,43 +384,79 @@ class Tarefa(QWidget):
 class Janela(QWidget):
     def __init__(self, exe=None, pagina="inicio"):
         super().__init__()
-        self.setWindowTitle(f"Bem-vindo ao {NOME}")
+        self.setObjectName("janela")
+        self.setWindowTitle("Central Arvelix")
         self.setWindowIcon(QIcon.fromTheme("distro-logo"))
-        self.resize(1000, 700)
+        tela = QApplication.primaryScreen().availableGeometry()
+        self.setMinimumSize(min(1010, tela.width()), min(540, tela.height() - 40))
+        self.resize(min(1120, tela.width()), min(740, tela.height() - 40))      # 40: barra de título
         raiz = QHBoxLayout(self)
         raiz.setContentsMargins(0, 0, 0, 0)
         raiz.setSpacing(0)
+        lado = QWidget()
+        lado.setFixedWidth(228)
+        lado.setStyleSheet("background: #070f26")
+        vl = QVBoxLayout(lado)
+        vl.setContentsMargins(0, 16, 0, 12)
+        h = QHBoxLayout()
+        h.setContentsMargins(18, 0, 10, 8)
+        h.setSpacing(10)
+        logo = QLabel()
+        logo.setPixmap(QIcon.fromTheme("distro-logo").pixmap(34, 34))
+        nome = QLabel("Central Arvelix")
+        nome.setObjectName("marca")
+        h.addWidget(logo)
+        h.addWidget(nome, 1)
+        vl.addLayout(h)
         self.menu = QListWidget()
-        self.menu.setFixedWidth(210)
         self.menu.setIconSize(QSize(22, 22))
-        self.menu.setFrameShape(QFrame.Shape.NoFrame)
-        self.menu.setSpacing(3)
+        self.menu.setAccessibleName("Páginas")
+        vl.addWidget(self.menu, 1)
+        versao = fraco(f"{NOME} {VERSAO}<br>build {self.build()}")
+        versao.setContentsMargins(20, 0, 10, 0)
+        vl.addWidget(versao)
         self.paginas = QStackedWidget()
-        raiz.addWidget(self.menu)
+        raiz.addWidget(lado)
         raiz.addWidget(self.paginas, 1)
 
+        self.programas = ler_programas()
+        self.fila, self.agora, self.vitrine = [], None, {}
+        self.instalados_ = set() if PENDRIVE else self.instalados()
         self.indice = {}
-        self.pagina("inicio", "Início", "distro-logo", self.pg_inicio())
+        self.pagina("inicio", "Início", "go-home", self.pg_inicio())
+        if not PENDRIVE:
+            self.pagina("programas", "Programas", "plasmadiscover", *self.pg_programas())
         self.pagina("aparencia", "Aparência", "preferences-desktop-theme-global", self.pg_aparencia())
         if not PENDRIVE:
-            self.pagina("programas", "Programas", "plasmadiscover", self.pg_programas())
-            self.pagina("windows", "Programas do Windows", "application-x-ms-dos-executable", self.pg_windows(exe))
             self.pagina("manutencao", "Drivers e segurança", "security-high", self.pg_manutencao())
-            self.pagina("empresa", "Conectar à empresa", "network-workgroup", self.pg_empresa())
+            self.pagina("windows", "Programas do Windows", "application-x-ms-dos-executable", self.pg_windows(exe))
+            self.pagina("empresa", "Conectar à empresa", "network-workgroup", *self.pg_empresa())
         self.menu.currentRowChanged.connect(self.paginas.setCurrentIndex)
         self.ir("windows" if exe is not None and not PENDRIVE else pagina if pagina in self.indice else "inicio")
+        QTimer.singleShot(300, self.ver_situacao)
 
-    def pagina(self, chave, nome, icone, conteudo):
+    def pagina(self, chave, nome, icone, conteudo, rodape=None, topo=None):
+        """Conteúdo com rolagem; o topo e o rodapé, quando existem, ficam parados."""
         self.indice[chave] = self.paginas.count()
         item = QListWidgetItem(QIcon.fromTheme(icone), nome)
-        item.setSizeHint(QSize(0, 38))
         self.menu.addItem(item)
         rol = QScrollArea()
         rol.setWidgetResizable(True)
         rol.setFrameShape(QFrame.Shape.NoFrame)
         rol.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         rol.setWidget(conteudo)
-        self.paginas.addWidget(rol)
+        fora = QWidget()
+        fora.setObjectName("fixo")
+        g = QVBoxLayout(fora)
+        g.setContentsMargins(0, 0, 0, 0)
+        g.setSpacing(0)
+        if topo:
+            g.addWidget(topo)
+        g.addWidget(rol, 1)
+        if rodape:
+            rodape.layout().setContentsMargins(34, 10, 34, 14)
+            g.addWidget(rodape)
+        self.paginas.addWidget(fora)
 
     def ir(self, chave):
         self.menu.setCurrentRow(self.indice[chave])
@@ -245,6 +464,7 @@ class Janela(QWidget):
     @staticmethod
     def folha():
         w = QWidget()
+        w.setObjectName("folha")
         v = QVBoxLayout(w)
         v.setContentsMargins(34, 28, 34, 24)
         v.setSpacing(12)
@@ -252,7 +472,7 @@ class Janela(QWidget):
 
     def linha(self, v, icone, nome, texto, botao, acao):
         q = QFrame()
-        q.setFrameShape(QFrame.Shape.StyledPanel)
+        q.setObjectName("cartao")
         h = QHBoxLayout(q)
         h.setContentsMargins(14, 12, 14, 12)
         h.setSpacing(14)
@@ -271,44 +491,157 @@ class Janela(QWidget):
         return b
 
     # ---------------------------------------------------------------- Início
+    @staticmethod
+    def primeiro_nome():
+        try:
+            d = pwd.getpwuid(os.getuid())
+            nome = (d.pw_gecos.split(",")[0] or d.pw_name).split()[0]
+        except (KeyError, IndexError):
+            return ""
+        return nome[:1].upper() + nome[1:24]
+
+    def acao(self, icone, nome, texto, ao_clicar):
+        """Cartão grande e clicável."""
+        b = QPushButton()
+        b.setObjectName("acao")
+        b.setMinimumHeight(92)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setAccessibleName(nome)
+        b.setAccessibleDescription(texto)
+        h = QHBoxLayout(b)
+        h.setContentsMargins(16, 12, 14, 12)
+        h.setSpacing(14)
+        i = QLabel()
+        i.setPixmap(QIcon.fromTheme(icone).pixmap(36, 36))
+        c = QVBoxLayout()
+        c.setSpacing(3)
+        c.addStretch()
+        t = QLabel(f"<b>{nome}</b>")
+        t.setWordWrap(True)
+        c.addWidget(t)
+        c.addWidget(fraco(texto))
+        c.addStretch()
+        h.addWidget(i)
+        h.addLayout(c, 1)
+        for r in b.findChildren(QLabel):
+            r.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        b.clicked.connect(lambda _=False: ao_clicar())
+        return b
+
     def pg_inicio(self):
         w, v = self.folha()
-        topo = QHBoxLayout()
-        logo = QLabel()
-        logo.setPixmap(QIcon.fromTheme("distro-logo").pixmap(88, 88))
-        topo.addWidget(logo)
-        topo.addSpacing(10)
+        faixa = Faixa()
+        f = QVBoxLayout(faixa)
+        f.setContentsMargins(28, 22, 28, 22)
+        f.setSpacing(6)
+        ola = QLabel("Experimente à vontade" if PENDRIVE else f"Olá, {self.primeiro_nome()}!")
+        ft = ola.font()
+        ft.setPointSizeF(ft.pointSizeF() * 2.1)
+        ft.setBold(True)
+        ola.setFont(ft)
+        f.addStretch()
+        f.addWidget(ola)
+        sub = QLabel("O sistema está rodando do pendrive. Nada foi alterado neste computador." if PENDRIVE else
+                     "Tudo o que você precisa para cuidar do computador está aqui.")
+        sub.setWordWrap(True)
+        sub.setMaximumWidth(460)
+        f.addWidget(sub)
+        f.addSpacing(10)
         if PENDRIVE:
-            topo.addWidget(titulo(f"Experimente o {NOME}", "O sistema está rodando do pendrive. Nada foi alterado no computador."), 1)
+            b = QPushButton("Instalar no computador")
+            b.setObjectName("principal")
+            b.clicked.connect(lambda: disparar("calamares-install-debian"))
+            f.addWidget(b, 0, Qt.AlignmentFlag.AlignLeft)
+            f.addWidget(fraco("Leva cerca de 15 minutos. Você escolhe se apaga o disco ou mantém o Windows ao lado."))
         else:
-            topo.addWidget(titulo(f"Bem-vindo ao {NOME}", "Já está tudo pronto para usar. Se quiser, ajuste algumas coisas aqui."), 1)
-        v.addLayout(topo)
+            self.situacao = QPushButton("Verificando o sistema…")
+            self.situacao.setObjectName("principal")
+            self.situacao.clicked.connect(lambda: disparar("plasma-discover", "--mode", "update"))
+            f.addWidget(self.situacao, 0, Qt.AlignmentFlag.AlignLeft)
+            self.recursos = QLabel(self.texto_recursos())
+            f.addWidget(self.recursos)
+        f.addStretch()
+        v.addWidget(faixa)
+
+        grade = QGridLayout()
+        grade.setSpacing(12)
         if PENDRIVE:
-            b = self.linha(v, "drive-harddisk", "Instalar no computador", "Leva cerca de 15 minutos. Você escolhe se apaga o disco ou se mantém o Windows ao lado.",
-                           "Instalar agora", lambda: disparar("calamares-install-debian"))
-            b.setDefault(True)
-            self.linha(v, "network-wireless", "Testar antes", "Veja se o Wi-Fi, o som e a tela funcionam bem neste computador.",
-                       "Abrir ajustes", lambda: disparar("systemsettings"))
+            itens = [("network-wireless", "Testar o computador", "Veja se Wi-Fi, som e tela funcionam bem", lambda: disparar("systemsettings")),
+                     ("preferences-desktop-theme-global", "Ver os temas", "Fotos do Brasil, cores e ícones", lambda: self.ir("aparencia"))]
         else:
-            self.linha(v, "preferences-desktop-theme-global", "Deixe com a sua cara", "Mais de vinte temas, com fotos reais do Brasil, cores, ícones e papel de parede.", "Personalizar", lambda: self.ir("aparencia"))
-            self.linha(v, "plasmadiscover", "Instale seus programas", "Chrome, WhatsApp, Spotify, Zoom e outros.", "Escolher", lambda: self.ir("programas"))
-            self.linha(v, "security-high", "Drivers, atualizações e restauração", "Placa de vídeo NVIDIA e pontos de restauração.", "Ver", lambda: self.ir("manutencao"))
-            self.linha(v, "printer", "Impressora", "A maioria aparece sozinha. Se a sua não apareceu, adicione aqui.", "Adicionar", lambda: disparar("systemsettings", "kcm_printer_manager"))
-        atalhos = QLabel("<b>Atalhos que você já conhece:</b> tecla Windows abre o menu · Windows+E, seus arquivos · "
-                         "Windows+V, área de transferência · Windows+L, bloqueia · Print Screen, captura a tela")
-        atalhos.setWordWrap(True)
-        v.addSpacing(6)
-        v.addWidget(atalhos)
-        v.addStretch()
-        b = QLabel(f"{NOME} {VERSAO} · build {self.build()}")
-        b.setEnabled(False)
-        v.addWidget(b)
+            itens = [("plasmadiscover", "Instalar programas", "Chrome, WhatsApp, Spotify e outros", lambda: self.ir("programas")),
+                     ("preferences-desktop-theme-global", "Mudar a aparência", "Temas, fotos, cores e ícones", lambda: self.ir("aparencia")),
+                     ("edit-undo", "Voltar no tempo", "Desfaça uma mudança que deu errado", lambda: disparar("timeshift-launcher")),
+                     ("security-high", "Drivers e segurança", "Placa de vídeo, backup e rede", lambda: self.ir("manutencao")),
+                     ("printer", "Impressoras", "Adicione a que não apareceu sozinha", lambda: disparar("systemsettings", "kcm_printer_manager")),
+                     ("network-workgroup", "Conectar à empresa", "Domínio, pastas da rede e GLPI", lambda: self.ir("empresa"))]
+        for i, x in enumerate(itens):
+            grade.addWidget(self.acao(*x), i // 3, i % 3)
+        for i in range(3):
+            grade.setColumnStretch(i, 1)
+        v.addSpacing(4)
+        v.addLayout(grade)
         if not PENDRIVE:
-            c = QCheckBox("Abrir esta janela ao ligar o computador")
+            h = QHBoxLayout()
+            h.addWidget(QLabel("<b>Mais procurados</b>"))
+            h.addStretch()
+            b = QPushButton("Ver todos")
+            b.clicked.connect(lambda: self.ir("programas"))
+            h.addWidget(b)
+            v.addSpacing(6)
+            v.addLayout(h)
+            grade = QGridLayout()
+            grade.setSpacing(12)
+            for i, prog in enumerate([x for x in self.programas if x[4]][:4]):
+                grade.addWidget(self.cartao_programa(prog), i // 2, i % 2)
+            grade.setColumnStretch(0, 1)
+            grade.setColumnStretch(1, 1)
+            v.addLayout(grade)
+        v.addSpacing(4)
+        v.addWidget(fraco("<b>Atalhos que você já conhece:</b> tecla Windows abre o menu · Windows+E, seus arquivos · "
+                          "Windows+V, área de transferência · Windows+L, bloqueia · Print Screen, captura a tela"))
+        v.addStretch()
+        if not PENDRIVE:
+            c = QCheckBox("Abrir a Central ao ligar o computador")
             c.setChecked(not MARCA.exists())
             c.toggled.connect(self.lembrar)
             v.addWidget(c)
         return w
+
+    @staticmethod
+    def texto_recursos():
+        partes = []
+        try:
+            d = shutil.disk_usage("/")
+            partes.append(f"Disco: {d.free / 1e9:.0f} GB livres de {d.total / 1e9:.0f} GB")
+            mem = dict(x.split(":") for x in Path("/proc/meminfo").read_text().splitlines())
+            total, livre = (int(mem[k].split()[0]) / 1048576 for k in ("MemTotal", "MemAvailable"))
+            partes.append(f"Memória: {total - livre:.1f} GB em uso de {total:.1f} GB")
+        except (OSError, KeyError, ValueError):
+            pass
+        return "   ·   ".join(partes)
+
+    def ver_situacao(self):
+        """Conta as atualizações já conhecidas pelo sistema, sem pedir senha nem travar a tela."""
+        if PENDRIVE:
+            return
+        p = QProcess(self)
+        amb = QProcessEnvironment.systemEnvironment()
+        amb.insert("LC_ALL", "C")
+        p.setProcessEnvironment(amb)
+
+        def fim(codigo, _=None):
+            n = sum(x.startswith("Inst ") for x in bytes(p.readAllStandardOutput()).decode("utf-8", "replace").splitlines())
+            if codigo:
+                texto = "Ver atualizações"
+            elif n:
+                texto = f"{n} atualizaç{'ões' if n > 1 else 'ão'} para instalar"
+            else:
+                texto = "✓ Sistema em dia"
+            self.situacao.setText(texto)
+        p.finished.connect(fim)
+        p.errorOccurred.connect(lambda _: self.situacao.setText("Ver atualizações"))
+        p.start("apt-get", ["-s", "-o", "Debug::NoLocking=1", "dist-upgrade"])
 
     @staticmethod
     def build():
@@ -403,12 +736,12 @@ class Janela(QWidget):
             b = QPushButton(QIcon.fromTheme(icone), nome)
             b.setCheckable(True)
             b.setChecked(modo == ("auto" if self.auto else self.modo))
-            b.setMinimumWidth(110)
+            b.setMinimumWidth(132)
             b.clicked.connect(lambda _=False, m=modo: self.mudar_modo(m))
             g_modo.addButton(b)
             self.b_modo[modo] = b
             h.addWidget(b)
-        d = QLabel("Automático: claro das 6h às 18h, escuro à noite.")
+        d = QLabel("Automático: claro das 6h às 18h.")
         d.setEnabled(False)
         h.addWidget(d)
         h.addStretch()
@@ -503,8 +836,8 @@ class Janela(QWidget):
             b.setToolTip(nome)
             b.setAccessibleName(f"Cor de destaque: {nome}")
             b.setStyleSheet(f"QPushButton{{background:{cor};border:2px solid transparent;border-radius:18px}}"
-                            "QPushButton:checked{border:4px solid palette(window);outline:none}"
-                            "QPushButton:focus,QPushButton:hover{border:2px solid palette(text)}")
+                            "QPushButton:checked{border:3px solid white;outline:none}"
+                            "QPushButton:focus,QPushButton:hover{border:2px solid white}")
             b.toggled.connect(lambda sim, k=b: k.setText("✓" if sim else ""))
             b.setStyleSheet(b.styleSheet() + "QPushButton{color:white;font-weight:bold;font-size:16px}")
             b.setChecked(cor == atual)
@@ -638,38 +971,6 @@ class Janela(QWidget):
         disparar("distro-tema", self.tema_id, modo)
 
     # ------------------------------------------------------------- Programas
-    def pg_programas(self):
-        w, v = self.folha()
-        v.addWidget(titulo("Programas", "Marque o que você usa e clique em instalar. Eles vêm do Flathub e se atualizam pela loja."))
-        grade = QGridLayout()
-        grade.setHorizontalSpacing(24)
-        grade.setVerticalSpacing(12)
-        tem = self.instalados()
-        self.caixas = {}
-        for i, (nome, desc, ident) in enumerate(PROGRAMAS):
-            c = QCheckBox(f"{nome}\n{desc}")
-            if ident in tem:
-                self.marcar_instalado(c, nome)
-            self.caixas[ident] = c
-            c.toggled.connect(self.contar)
-            grade.addWidget(c, i // 2, i % 2)
-        v.addLayout(grade)
-        h = QHBoxLayout()
-        self.b_inst = QPushButton(QIcon.fromTheme("download"), "Instalar")
-        self.b_inst.setEnabled(False)
-        self.b_inst.clicked.connect(self.instalar)
-        loja = QPushButton(QIcon.fromTheme("plasmadiscover"), "Ver a loja completa")
-        loja.clicked.connect(lambda: disparar("plasma-discover"))
-        h.addWidget(self.b_inst)
-        h.addWidget(loja)
-        h.addStretch()
-        v.addSpacing(6)
-        v.addLayout(h)
-        self.t_prog = Tarefa()
-        v.addWidget(self.t_prog)
-        v.addStretch()
-        return w
-
     @staticmethod
     def instalados():
         try:
@@ -678,59 +979,178 @@ class Janela(QWidget):
         except (OSError, subprocess.TimeoutExpired):
             return set()
 
-    @staticmethod
-    def marcar_instalado(c, nome):
-        c.setChecked(False)
-        c.setText(f"{nome}\nJá instalado")
-        c.setEnabled(False)
+    def cartao_programa(self, prog):
+        ident, nome, desc = prog[:3]
+        q = QFrame()
+        q.setObjectName("cartao")
+        q.setMinimumHeight(84)
+        q.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        h = QHBoxLayout(q)
+        h.setContentsMargins(14, 10, 12, 10)
+        h.setSpacing(12)
+        i = QLabel()
+        i.setFixedSize(48, 48)
+        Icones.por(i, ident, nome)
+        c = QVBoxLayout()
+        c.setSpacing(2)
+        c.addStretch()
+        c.addWidget(QLabel(f"<b>{html.escape(nome)}</b>"))
+        c.addWidget(fraco(desc))
+        c.addStretch()
+        b = QPushButton()
+        b.setMinimumWidth(92)
+        b.clicked.connect(lambda _=False: self.clicar_programa(ident))
+        mais = QToolButton()
+        mais.setText("⋮")
+        mais.setAccessibleName(f"Mais opções de {nome}")
+        mais.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        m = QMenu(mais)
+        m.addAction("Remover", lambda: self.remover(ident))
+        mais.setMenu(m)
+        h.addWidget(i)
+        h.addLayout(c, 1)
+        h.addWidget(b)
+        h.addWidget(mais)
+        self.vitrine.setdefault(ident, []).append((q, b, mais, nome))
+        self.pintar(ident)
+        return q
 
-    def escolhidos(self):
-        return [i for i, c in self.caixas.items() if c.isEnabled() and c.isChecked()]
+    def pintar(self, ident):
+        """Acerta os botões de um programa conforme a situação dele."""
+        for _q, b, mais, nome in self.vitrine.get(ident, []):
+            tem = ident in self.instalados_
+            espera = any(i == ident for i, _ in self.fila)
+            fazendo = self.agora == ident
+            b.setText("Aguarde…" if fazendo else "Na fila" if espera else "Abrir" if tem else "Instalar")
+            b.setEnabled(not fazendo and not espera)
+            b.setAccessibleName(f"{b.text()}: {nome}")
+            b.setObjectName("" if tem else "principal")
+            b.style().unpolish(b)
+            b.style().polish(b)
+            mais.setVisible(tem and not fazendo and not espera)
 
-    def contar(self):
-        n = len(self.escolhidos())
-        self.b_inst.setEnabled(n > 0)
-        self.b_inst.setText(f"Instalar {n} programa{'s' if n > 1 else ''}" if n else "Instalar")
+    def nome_de(self, ident):
+        return next((x[1] for x in self.programas if x[0] == ident), ident)
 
-    def instalar(self):
-        self.fila = self.escolhidos()
-        self.pedidos = list(self.fila)
-        self.total = len(self.fila)
-        self.falhas = []
-        self.b_inst.setEnabled(False)
-        for c in self.caixas.values():
-            c.setProperty("era", c.isEnabled())
-            c.setEnabled(False)
-        self.proximo()
+    def clicar_programa(self, ident):
+        if ident in self.instalados_:
+            disparar("flatpak", "run", ident)
+        else:
+            self.pedir(ident, "instalar")
 
-    def proximo(self):
-        nomes = {i: n for n, _, i in PROGRAMAS}
-        if not self.fila:
-            tem = self.instalados()
-            for i, c in self.caixas.items():
-                if i in tem:
-                    self.marcar_instalado(c, nomes[i])
-                else:
-                    c.setEnabled(bool(c.property("era")))
-            self.contar()
-            if self.falhas:
-                self.t_prog.rotulo.setText("Não deu para instalar: " + ", ".join(self.falhas) + ". Confira a internet e tente de novo.")
-            else:
-                texto = "Tudo instalado. Os programas já estão no menu iniciar."
-                if "com.valvesoftware.Steam" in self.pedidos:
-                    texto += (" Na primeira vez, a Steam baixa os próprios arquivos: pode levar alguns minutos, e a janela abre e fecha "
-                              "antes de ficar pronta. Jogos precisam de uma placa de vídeo de verdade; em máquina virtual, quase nenhum roda.")
-                self.t_prog.rotulo.setText(texto)
-            return
-        ident = self.fila.pop(0)
+    def remover(self, ident):
+        r = QMessageBox.question(self, NOME, f"Remover {self.nome_de(ident)}? Os seus dados e ajustes dele continuam guardados.")
+        if r == QMessageBox.StandardButton.Yes:
+            self.pedir(ident, "remover")
 
-        def fim(codigo):
-            if codigo:
-                self.falhas.append(nomes[ident])
+    def pedir(self, ident, o_que):
+        self.fila.append((ident, o_que))
+        self.pintar(ident)
+        if not self.agora:
+            self.avisos = []
             self.proximo()
 
-        self.t_prog.rodar(f"Instalando {nomes[ident]} ({self.total - len(self.fila)} de {self.total})…",
-                          ["flatpak", "install", "--system", "--noninteractive", "-y", "flathub", ident], fim)
+    def proximo(self):
+        if not self.fila:
+            self.agora = None
+            return
+        ident, o_que = self.fila.pop(0)
+        self.agora = ident
+        nome = self.nome_de(ident)
+        self.pintar(ident)
+        cmd = ["flatpak", "install", "--system", "--noninteractive", "-y", "flathub", ident] if o_que == "instalar" else \
+              ["flatpak", "uninstall", "--system", "--noninteractive", "-y", ident]
+
+        def fim(codigo):
+            self.instalados_ = self.instalados()
+            self.agora = None
+            if codigo:
+                texto = f"Não deu para {o_que} {nome}. " + ("Confira a internet e tente de novo." if o_que == "instalar" else "Abra os detalhes.")
+            elif o_que == "remover":
+                texto = f"{nome} foi removido."
+            else:
+                texto = f"{nome} está pronto. Ele também já aparece no menu iniciar."
+                if ident == "com.valvesoftware.Steam":
+                    texto += (" Na primeira vez, a Steam baixa os próprios arquivos: pode levar alguns minutos, e a janela abre e fecha antes de ficar "
+                              "pronta. Jogos precisam de uma placa de vídeo de verdade; em máquina virtual, quase nenhum roda.")
+            self.avisos.append(texto)
+            self.t_prog.rotulo.setText("\n".join(self.avisos[-4:]))
+            self.pintar(ident)
+            self.proximo()
+
+        resto = f" Depois, mais {len(self.fila)}." if self.fila else ""
+        self.t_prog.rodar(f"{'Instalando' if o_que == 'instalar' else 'Removendo'} {nome}…{resto}", cmd, fim)
+
+    def pg_programas(self):
+        topo = QWidget()
+        topo.setObjectName("fixo")
+        v = QVBoxLayout(topo)
+        v.setContentsMargins(34, 28, 34, 10)
+        v.setSpacing(10)
+        v.addWidget(titulo("Programas", "Clique em Instalar e pronto. Eles vêm do Flathub e se atualizam pela loja."))
+        self.busca = QLineEdit()
+        self.busca.setPlaceholderText("Procurar por nome ou pelo que você quer fazer: reunião, música, desenho…")
+        self.busca.setAccessibleName("Procurar programas")
+        self.busca.setClearButtonEnabled(True)
+        self.busca.textChanged.connect(lambda _: self.filtrar())
+        self.busca.returnPressed.connect(self.abrir_loja)
+        v.addWidget(self.busca)
+        h = Fluxo()
+        self.g_cat = QButtonGroup(self)
+        for cat in ["Todos"] + list(dict.fromkeys(x[3] for x in self.programas)):
+            b = QPushButton(cat)
+            b.setObjectName("categoria")
+            b.setCheckable(True)
+            b.setChecked(cat == "Todos")
+            b.clicked.connect(lambda _=False: self.filtrar())
+            self.g_cat.addButton(b)
+            h.addWidget(b)
+        v.addLayout(h)
+
+        w, v = self.folha()
+        v.setContentsMargins(34, 6, 34, 20)
+        self.g_prog = QGridLayout()
+        self.g_prog.setSpacing(12)
+        self.g_prog.setColumnStretch(0, 1)
+        self.g_prog.setColumnStretch(1, 1)
+        self.cartoes_prog = [(x, self.cartao_programa(x)) for x in self.programas]
+        v.addLayout(self.g_prog)
+        self.sem = fraco("")
+        v.addWidget(self.sem)
+        self.b_loja = QPushButton(QIcon.fromTheme("plasmadiscover"), "")
+        self.b_loja.clicked.connect(self.abrir_loja)
+        v.addWidget(self.b_loja, 0, Qt.AlignmentFlag.AlignLeft)
+        v.addStretch()
+        self.t_prog = Tarefa()
+        self.filtrar()
+        return w, self.t_prog, topo
+
+    @staticmethod
+    def simples(texto):
+        """Minúsculas, sem acento e no singular, para “reunião” achar “reuniões”."""
+        t = "".join(c for c in unicodedata.normalize("NFD", texto.lower()) if not unicodedata.combining(c))
+        return " ".join(p[:-3] + "ao" if p.endswith("oes") else p[:-1] if len(p) > 3 and p.endswith("s") else p for p in t.split())
+
+    def filtrar(self):
+        cat = self.g_cat.checkedButton().text()
+        busca = self.simples(self.busca.text()).split()
+        n = 0
+        for x, q in self.cartoes_prog:
+            alvo = self.simples(" ".join(x[1:4]))
+            mostra = (cat == "Todos" or x[3] == cat or bool(busca)) and all(p in alvo for p in busca)
+            self.g_prog.removeWidget(q)
+            q.setVisible(mostra)
+            if mostra:
+                self.g_prog.addWidget(q, n // 2, n % 2)
+                n += 1
+        termo = self.busca.text().strip()
+        self.sem.setVisible(not n)
+        self.sem.setText(f"Nada com “{html.escape(termo)}” nesta seleção. A loja completa tem milhares de programas.")
+        self.b_loja.setText(f"Procurar “{termo}” na loja completa" if termo else "Abrir a loja completa")
+
+    def abrir_loja(self):
+        termo = self.busca.text().strip()
+        disparar("plasma-discover", *(["--search", termo] if termo else []))
 
     # --------------------------------------------------- Programas do Windows
     def pg_windows(self, exe):
@@ -753,14 +1173,14 @@ class Janela(QWidget):
 
     def bottles(self, exe=None):
         ident = "com.usebottles.bottles"
-        if ident in self.instalados():
+        if ident in self.instalados_:
             if exe and Path(exe).exists():
                 disparar("flatpak", "run", "--file-forwarding", ident, "@@u", Path(exe).resolve().as_uri(), "@@")
             else:
                 disparar("flatpak", "run", ident)
             return
-        self.caixas[ident].setChecked(True)
         self.ir("programas")
+        self.busca.setText("Bottles")
 
     # ------------------------------------------------------ Drivers/segurança
     def pg_manutencao(self):
@@ -843,7 +1263,7 @@ class Janela(QWidget):
     # ---------------------------------------------------------------- Empresa
     def quadro(self, v, icone, nome, texto):
         q = QFrame()
-        q.setFrameShape(QFrame.Shape.StyledPanel)
+        q.setObjectName("cartao")
         c = QVBoxLayout(q)
         c.setContentsMargins(14, 12, 14, 14)
         c.setSpacing(10)
@@ -964,20 +1384,7 @@ class Janela(QWidget):
         self.botoes_emp = botoes + [self.b_dom, b1, self.b_glpi]
         v.addStretch()
 
-        # o andamento fica fixo embaixo, fora da rolagem
-        fora = QWidget()
-        g = QVBoxLayout(fora)
-        g.setContentsMargins(0, 0, 0, 0)
-        g.setSpacing(0)
-        rol = QScrollArea()
-        rol.setWidgetResizable(True)
-        rol.setFrameShape(QFrame.Shape.NoFrame)
-        rol.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        rol.setWidget(w)
-        g.addWidget(rol, 1)
-        self.t_emp.layout().setContentsMargins(34, 10, 34, 14)
-        g.addWidget(self.t_emp)
-        return fora
+        return w, self.t_emp
 
     def mostrar_dominio(self):
         dom = self.dominio_atual()
@@ -1050,13 +1457,22 @@ def main():
     app = QApplication(sys.argv[:1])
     app.setApplicationName("distro-bem-vindo")
     app.setDesktopFileName("distro-bem-vindo")
+    # estilo próprio e estável: trocar o tema do sistema não mexe na Central
+    app.setStyle("Fusion")
+    if Path("/usr/share/icons/breeze-dark").is_dir():
+        QIcon.setThemeName("breeze-dark")
+    cores = QPalette(QColor("#1b2f5c"), QColor("#0a1430"))
+    cores.setColor(QPalette.ColorRole.Link, QColor("#5fd4e0"))
+    cores.setColor(QPalette.ColorRole.PlaceholderText, QColor("#8fa2c4"))
+    app.setPalette(cores)
+    app.setStyleSheet(ESTILO)
     exe = None
     if "--windows" in arg:
         resto = arg[arg.index("--windows") + 1:]
         exe = resto[0] if resto else ""
     if primeira and not PENDRIVE:
         Janela.lembrar(False)   # abre sozinho só na primeira vez
-    j = Janela(exe, "empresa" if "--empresa" in arg else "inicio")
+    j = Janela(exe, next((a[2:] for a in arg if a in ("--empresa", "--programas", "--aparencia", "--manutencao")), "inicio"))
     j.show()
     return app.exec()
 
