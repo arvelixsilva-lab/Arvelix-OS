@@ -40,7 +40,7 @@ mover arvelix-fotos usr/share/doc/arvelix-fotos
 mover arvelix-temas usr/share/wallpapers usr/share/plasma usr/share/aurorae usr/share/color-schemes usr/share/icons usr/share/pixmaps \
     usr/share/distro/temas usr/share/distro/temas.conf usr/share/distro/identidade usr/share/distro/logo-inicio.png \
     usr/bin/distro-tema usr/bin/distro-janelas usr/bin/distro-icones usr/lib/systemd/user
-mover arvelix-bem-vindo usr/bin/distro-bem-vindo usr/share/applications etc/xdg/autostart usr/share/polkit-1 \
+mover arvelix-bem-vindo usr/bin/distro-bem-vindo usr/share/kio usr/share/applications etc/xdg/autostart usr/share/polkit-1 \
     usr/lib/distro/compartilhar usr/lib/distro/instalar-nvidia \
     usr/lib/distro/empresa usr/lib/distro/pastas-da-rede usr/lib/distro/primeiro-login usr/lib/distro/programa usr/bin/distro-procurar usr/bin/distro-site usr/bin/distro-ajuda usr/bin/distro-windows usr/share/distro/sites.conf usr/share/distro/programas.conf usr/share/distro/faixa.jpg
 mv "$R" "$T/arvelix-base"
