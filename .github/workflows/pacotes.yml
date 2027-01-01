@@ -87,15 +87,6 @@ jobs:
           grep -q 'não terminou' /usr/lib/distro/pacote-local; i falha.deb 6; i outra-versao.deb 4; i briga.deb 5; i cortado.deb 3
           [ -z "$(dpkg --audit)" ]; apt-get check > /dev/null
           /usr/lib/distro/programa remover teste-bom > /dev/null
-      - name: TEMPORARIO Iriun
-        shell: bash
-        run: |
-          wget -q -O /tmp/iriun.deb https://iriun.com/iriunwebcam-2.9.4.deb; ls -la /tmp/iriun.deb; dpkg-deb -I /tmp/iriun.deb; dpkg-deb -c /tmp/iriun.deb; dpkg-deb -e /tmp/iriun.deb /tmp/ctl; tail -n 30 /tmp/ctl/p* || true
-          cp /usr/lib/distro/pacote-local /tmp/pl; apt-get install -y -qq sudo >/dev/null; apt-get -s install /tmp/iriun.deb | grep -E '^(Inst|Remv)' | wc -l
-          /usr/lib/distro/pacote-local /tmp/iriun.deb "$(sha256sum /tmp/iriun.deb | cut -d' ' -f1)" > /tmp/i.log 2>&1 && echo INSTALOU || echo "FALHOU $?"; tail -25 /tmp/i.log; dkms status || true; ldd /usr/local/bin/iriunwebcam /usr/bin/iriunwebcam 2>/dev/null | grep 'not found' || echo "bibliotecas ok"
-          echo == SEGUNDA com modprobe que aceita; printf '#!/bin/sh\nexit 0\n' > /usr/local/sbin/modprobe; cp /usr/local/sbin/modprobe /usr/local/sbin/rmmod; chmod 755 /usr/local/sbin/*mod*
-          id teste2 2>/dev/null || useradd -m teste2
-          PKEXEC_UID=$(id -u teste2) /usr/lib/distro/pacote-local /tmp/iriun.deb "$(sha256sum /tmp/iriun.deb | cut -d' ' -f1)" > /tmp/i.log 2>&1 && echo INSTALOU || echo "FALHOU $?"; tail -12 /tmp/i.log; dpkg -l iriunwebcam | tail -1
       - name: Divisão de tela e atalhos no KWin do Debian 13
         run: |
           apt-get install -y -qq --no-install-recommends kwin-wayland kcalc dbus libglib2.0-bin qt6-wayland qml6-module-org-kde-kirigami > /tmp/i.log 2>&1 || { tail -20 /tmp/i.log; exit 1; }
