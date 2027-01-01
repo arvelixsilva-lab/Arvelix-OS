@@ -23,9 +23,11 @@ mkdir -p temas; cp "$G"/usr/share/distro/temas/*.png temas/; cp "$G/usr/share/do
 galeria=$(grep -v '^#' "$G/usr/share/distro/temas.conf" | while IFS='|' read -r id nome _; do
     [ -z "$id" ] || for m in claro escuro; do echo "<figure><img loading=\"lazy\" src=\"temas/$id-$m.png\" alt=\"Tema $nome, $m\"><figcaption>$nome, $m</figcaption></figure>"; done; done)
 rm -rf "$G"
+botao=; [ -z "$BAIXAR" ] || botao="<p><a class=\"b\" href=\"$BAIXAR\">Baixar o $NOME</a></p>"
 cat > index.html <<H
 <!DOCTYPE html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>$NOME: atualizações</title>
-<body style="font:16px/1.6 system-ui;max-width:62rem;margin:3rem auto;padding:0 1rem"><style>.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));gap:1rem}figure{margin:0}img{width:100%;border-radius:.6rem;display:block}</style><h1>$NOME</h1>
+<body style="font:16px/1.6 system-ui;max-width:62rem;margin:3rem auto;padding:0 1rem"><style>.g{display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));gap:1rem}figure{margin:0}.b{display:inline-block;padding:.7rem 1.4rem;border-radius:.6rem;background:#14708c;color:#fff;text-decoration:none;font-weight:600}img{width:100%;border-radius:.6rem;display:block}</style><h1>$NOME</h1>
+$botao
 <p>Este endereço entrega as atualizações do sistema. Quem usa o $NOME não precisa fazer nada: elas aparecem no Discover.</p>
 <p>Chave de assinatura: <a href="arvelix.asc">arvelix.asc</a><br><code>$esperada</code></p>
 <p><a href="https://github.com/arvelixsilva-lab/Arvelix-OS">Código do projeto</a></p>
