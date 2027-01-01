@@ -19,7 +19,7 @@ foto() {
     local larg extra=()
     larg=$(identify -format '%w' "$1[0]")
     [ "$larg" -ge 1920 ] || echo "AVISO: $1 tem só $larg px de largura e pode ficar borrada." >&2
-    [ "${3:-}" != escurecer ] || extra=(-modulate 50,75 -fill '#0a1838' -colorize 25)
+    [ "${3:-}" != escurecer ] || extra=(-modulate '100,75' -channel RGB -evaluate multiply 0.5 +channel -fill '#0a1838' -colorize 25)
     convert "$1[0]" -auto-orient -resize 3840x2160^ -gravity center -extent 3840x2160 "${extra[@]}" -strip -quality 84 "$2"
 }
 # Uma foto sua em marca/fotos tem preferência sobre a baixada
@@ -53,6 +53,11 @@ while IFS='|' read -r id nome grupo _ _; do
         mkdir -p "$L/contents/previews"; cp "$D/usr/share/distro/temas/$id-$modo.png" "$L/contents/previews/preview.png"
         sed -i "s|@TEMA@|$id|g; s|@MODO@|$modo|g; s|@TITULO@|$nome $modo|g; s|@GRUPO@|$grupo|g; s|@CORES@|Distro-$id-$modo|g; s|@ICONES@|$icones|g; s|@SPLASH_FUNDO@|$sf|g; s|@SPLASH_TEXTO@|$st|g; s|@NOME@|$NOME|g; s|@VERSAO@|$VERSAO|g" \
             "$L/metadata.json" "$L/contents/defaults" "$L/contents/splash/Splash.qml"
+        # Tela de apresentação: o papel de parede desfocado, e a miniatura que as Configurações mostram
+        mkdir -p "$L/contents/splash/images"
+        convert "$I" -resize 960x540! -blur 0x10 -fill "$sf" -colorize 45 -strip -quality 85 "$L/contents/splash/images/fundo.jpg"
+        convert "$L/contents/splash/images/fundo.jpg" -resize 360x203! \( "marca/logos/$IDENTIDADE.png" -resize 50x \) -gravity center -geometry +0-8 -composite \
+            -fill "$st" -draw "roundrectangle 150,136 210,139 1,1" -strip "$L/contents/previews/splash.png"
     done
 done < marca/temas.conf
 echo "$IDENTIDADE" > "$D/usr/share/distro/identidade"

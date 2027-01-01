@@ -6,6 +6,11 @@ Rectangle {
     property int stage
 
     Image {
+        anchors.fill: parent
+        source: "images/fundo.jpg"
+        fillMode: Image.PreserveAspectCrop
+    }
+    Image {
         id: logo
         anchors.centerIn: parent
         source: "file:///usr/share/icons/hicolor/scalable/apps/distro-logo.svg"

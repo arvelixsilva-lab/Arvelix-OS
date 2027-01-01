@@ -100,3 +100,9 @@ Em **Bem-vindo > Conectar à empresa** (auxiliar em `sistema/usr/lib/distro/empr
 
 As fotos vêm do Wikimedia Commons, com licenças CC BY e CC BY-SA, e são conferidas pelo SHA-1 na construção.
 Os créditos vão em `/usr/share/doc/arvelix-fotos/CREDITOS.txt` e têm de acompanhar qualquer cópia do sistema.
+
+## Publicar a ISO
+
+`./publicar-iso.sh USUARIO PROJETO` envia a ISO mais nova e o SHA-256 dela para o SourceForge
+(o GitHub não aceita arquivos de 2 GiB ou mais). Depois do primeiro envio, preencha `BAIXAR` em `distro.conf`
+com `https://sourceforge.net/projects/PROJETO/files/latest/download` para o botão aparecer na página.
