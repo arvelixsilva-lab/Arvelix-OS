@@ -31,6 +31,7 @@ Se parar com erro, o motivo está no fim do `build.log`.
 | Favoritos do menu iniciar | `sistema/etc/xdg/kicker-extra-favoritesrc` |
 | Central Arvelix (app de boas-vindas) | `sistema/usr/bin/distro-bem-vindo` |
 | Vitrine de programas | `sistema/usr/share/distro/programas.conf` |
+| Sites como apps | `sistema/usr/share/distro/sites.conf` e `sistema/usr/bin/distro-site` |
 | Instalador | `sistema/etc/calamares/` e `sistema/usr/lib/distro/instalador` |
 | Comandos rodados na construção | `config/hooks/normal/0500-distro.hook.chroot` |
 | Um `.deb` seu | coloque em `config/packages.chroot/` |
