@@ -1,0 +1,35 @@
+#!/usr/bin/python3
+"""No primeiro acesso de cada usuário, aplica o tema e cria os sites escolhidos pela empresa. Depois, a escolha é dele."""
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+
+CONF = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+FEITOS = CONF / "arvelix-sites-da-empresa"
+
+
+def main():
+    try:
+        tema = Path("/etc/distro/tema-padrao").read_text().split()
+    except OSError:
+        tema = []
+    if len(tema) == 2 and not (CONF / "distro-aparencia").exists():
+        time.sleep(6)       # espera a área de trabalho aparecer
+        subprocess.run(["distro-tema", *tema], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        sites = json.loads(Path("/etc/distro/sites-da-empresa.json").read_text())
+        vistos = set(FEITOS.read_text().splitlines()) if FEITOS.exists() else set()
+    except (OSError, ValueError):
+        return
+    for s in sites:         # site que o usuário removeu não volta
+        if s["url"] not in vistos:
+            subprocess.run(["distro-site", "criar", *(["--barra"] if s.get("barra") else []), "--", s["nome"], s["url"]], stdout=subprocess.DEVNULL)
+            vistos.add(s["url"])
+    CONF.mkdir(parents=True, exist_ok=True)
+    FEITOS.write_text("\n".join(sorted(vistos)) + "\n")
+
+
+if __name__ == "__main__":
+    main()

@@ -100,6 +100,12 @@ Em **Central Arvelix > Conectar à empresa** (auxiliar em `sistema/usr/lib/distr
 - **Pastas da rede** na lateral do Dolphin, para todos os usuários (`/etc/distro/pastas-da-rede`).
 - **GLPI**: agente oficial, com versão e SHA-256 fixos no auxiliar. Para atualizar, mude `GLPI_VERSAO` e `GLPI_SHA256`.
 
+### Vários computadores
+
+**Criar arquivo** gera um `arvelix-empresa.json` com domínio, pastas, GLPI, programas, sites e tema, sem senhas. Em cada máquina,
+**Usar arquivo da empresa** mostra o resumo, pede a senha do domínio e aplica tudo. Pelo terminal, com o pedido em JSON
+(`{"config": {...}, "computador": "...", "usuario": "...", "senha": "..."}`) na entrada padrão: `sudo /usr/lib/distro/empresa serie`.
+
 ## Fotos e licenças
 
 As fotos vêm do Wikimedia Commons, com licenças CC BY e CC BY-SA, e são conferidas pelo SHA-1 na construção.

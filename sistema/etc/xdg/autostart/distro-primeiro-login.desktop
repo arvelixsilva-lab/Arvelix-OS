@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Ajustes da empresa no primeiro acesso
+Exec=/usr/lib/distro/primeiro-login
+TryExec=/usr/lib/distro/primeiro-login
+NoDisplay=true
+OnlyShowIn=KDE;
+X-KDE-autostart-phase=2
