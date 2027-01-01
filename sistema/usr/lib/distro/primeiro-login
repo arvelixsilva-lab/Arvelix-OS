@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""No primeiro acesso de cada usuário, põe a Lixeira na área de trabalho, aplica o tema e cria os sites escolhidos pela empresa. Depois, a escolha é dele."""
+"""No primeiro acesso de cada usuário, põe a Lixeira na área de trabalho e os atalhos de teclado do Windows, aplica o tema e cria os sites escolhidos pela empresa. Depois, a escolha é dele."""
 import json
 import os
 import subprocess
@@ -10,8 +10,8 @@ CONF = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 FEITOS = CONF / "arvelix-sites-da-empresa"
 
 
-def lixeira():
-    """Como no Windows, conta nova já vem com a Lixeira. Quem já usava o sistema, ou tirou o ícone, não o recebe de volta."""
+def conta_nova():
+    """Como no Windows, conta nova já vem com a Lixeira e com os mesmos atalhos de teclado. Quem já usava o sistema, ou tirou o ícone, não o recebe de volta."""
     visto = CONF / "arvelix-icones"
     if visto.exists():
         return
@@ -23,10 +23,14 @@ def lixeira():
         return
     if nova:
         subprocess.run(["distro-icones", "por", "lixeira"])
+        for _ in range(6):      # o serviço de atalhos pode ainda estar subindo
+            time.sleep(5)
+            if subprocess.run(["distro-atalhos", "windows"], stderr=subprocess.DEVNULL).returncode == 0:
+                break
 
 
 def main():
-    lixeira()
+    conta_nova()
     try:
         tema = Path("/etc/distro/tema-padrao").read_text().split()
     except OSError:

@@ -1,0 +1,15 @@
+{
+ "KPackageStructure": "KWin/Script",
+ "KPlugin": {
+  "Id": "arvelix-encaixe",
+  "Name": "Divisão de tela do Arvelix",
+  "Description": "Win+Z mostra modelos para dividir a tela; as setas encaixam como no Windows",
+  "Icon": "view-split-left-right",
+  "Authors": [{"Name": "Arvelix OS"}],
+  "License": "GPL-3.0-or-later",
+  "Version": "1.0",
+  "EnabledByDefault": true
+ },
+ "X-Plasma-API": "declarativescript",
+ "X-Plasma-MainScript": "ui/main.qml"
+}

@@ -1,0 +1,84 @@
+#!/usr/bin/python3
+"""Atalhos de teclado que no Plasma fazem outra coisa.
+
+distro-atalhos windows    iguais aos do Windows
+distro-atalhos plasma     devolve os do Plasma
+distro-atalhos qual       diz qual está valendo
+
+Só mexe nos que diferem. Volume, mídia, brilho, Win+E, Win+V, Win+L, Win+D e Alt+Tab já são iguais nos dois.
+"""
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ESCOLHA = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "arvelix-atalhos"
+META, TAB, ESQUERDA, CIMA, DIREITA, BAIXO = 0x10000000, 0x01000001, 0x01000012, 0x01000013, 0x01000014, 0x01000015
+# componente, ação, teclas a tirar, teclas a somar às que o Plasma define. Quem perde a tecla vem antes de quem a recebe.
+TABELA = (
+    ("org.kde.spectacle.desktop", "RecordRegion", (META | ord("R"),), ()),
+    ("plasmashell", "stop current activity", (META | ord("S"),), ()),
+    ("plasmashell", "manage activities", (META | ord("Q"),), ()),
+    ("plasmashell", "next activity", (META | TAB,), ()),
+    ("kwin", "Window Quick Tile Left", (META | ESQUERDA,), ()),
+    ("kwin", "Window Quick Tile Right", (META | DIREITA,), ()),
+    ("kwin", "Window Quick Tile Top", (META | CIMA,), ()),
+    ("kwin", "Window Quick Tile Bottom", (META | BAIXO,), ()),
+    ("kwin", "Walk Through Windows", (META | TAB,), ()),
+    ("org.kde.krunner.desktop", "_launch", (), (META | ord("R"), META | ord("S"), META | ord("Q"))),
+    # estas quatro são da extensão arvelix-encaixe
+    ("kwin", "Arvelix Esquerda", (), (META | ESQUERDA,)),
+    ("kwin", "Arvelix Direita", (), (META | DIREITA,)),
+    ("kwin", "Arvelix Cima", (), (META | CIMA,)),
+    ("kwin", "Arvelix Baixo", (), (META | BAIXO,)),
+    ("kwin", "Overview", (), (META | TAB,)),
+    ("kwin", "Show Desktop", (), (META | ord("M"),)),
+)
+
+
+def chamar(metodo, componente, acao, *resto):
+    return subprocess.run(["gdbus", "call", "--session", "--dest", "org.kde.kglobalaccel", "--object-path", "/kglobalaccel",
+                           "--method", "org.kde.KGlobalAccel." + metodo, f"['{componente}', '{acao}', '', '']", *resto],
+                          capture_output=True, text=True, timeout=10)
+
+
+def ler(texto):
+    """Cada atalho vem como quatro números, e só o primeiro é usado."""
+    return [int(x) for x in re.findall(r"\[(?:int32 )?(-?\d+), ", texto) if int(x)]
+
+
+def por(componente, acao, tirar, somar):
+    r = chamar("defaultShortcutKeys", componente, acao)
+    if r.returncode:
+        print(f"{acao}: {r.stderr.strip()}", file=sys.stderr)
+        return False
+    do_plasma = ler(r.stdout)
+    teclas = [t for t in do_plasma if t not in tirar]
+    teclas += [t for t in somar if t not in teclas]
+    if chamar("setForeignShortcutKeys", componente, acao, "@a(ai) [" + ", ".join(f"([{t}, 0, 0, 0],)" for t in teclas) + "]").returncode:
+        return False
+    # o serviço ignora calado uma ação que ainda não existe (a sessão pode estar começando)
+    agora = ler(chamar("shortcutKeys", componente, acao).stdout)
+    return all(t in agora for t in somar)
+
+
+def main():
+    a = sys.argv[1:]
+    if a == ["qual"]:
+        print(ESCOLHA.read_text().strip() if ESCOLHA.exists() else "plasma")
+        return 0
+    if a not in (["windows"], ["plasma"]):
+        print(__doc__, file=sys.stderr)
+        return 2
+    windows = a == ["windows"]
+    # na volta, a ordem se inverte: solta a tecla de quem a ganhou antes de devolvê-la
+    certo = all([por(c, n, t if windows else (), m if windows else ()) for c, n, t, m in (TABELA if windows else reversed(TABELA))])
+    if certo:
+        ESCOLHA.parent.mkdir(parents=True, exist_ok=True)
+        ESCOLHA.write_text(a[0] + "\n")
+    return 0 if certo else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

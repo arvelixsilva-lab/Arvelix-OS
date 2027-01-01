@@ -713,7 +713,7 @@ class Janela(QWidget):
             v.addLayout(grade)
         v.addSpacing(4)
         v.addWidget(fraco("<b>Atalhos que você já conhece:</b> tecla Windows abre o menu · Windows+E, seus arquivos · "
-                          "Windows+V, área de transferência · Windows+L, bloqueia · Print Screen, captura a tela"))
+                          "Windows+V, área de transferência · Windows+Z, dividir a tela · Windows+L, bloqueia · Print Screen, captura a tela"))
         v.addStretch()
         if not PENDRIVE:
             c = QCheckBox("Abrir a Central ao ligar o computador")
@@ -1106,6 +1106,12 @@ class Janela(QWidget):
                                            if Path("/usr/share/aurorae/themes", x + "-claro").is_dir()]
         if len(bordas) > 1:
             opcoes("Bordas das janelas", bordas, self.preferencia("janela") or "padrao", lambda x: disparar("distro-tema", "--janela", x))
+        v.addSpacing(10)
+        v.addWidget(QLabel("<b>Teclado</b>"))
+        r = subprocess.run(["sh", "-c", "distro-atalhos qual"], capture_output=True, text=True)
+        opcoes("Atalhos", (("windows", "Iguais ao Windows"), ("plasma", "Do Plasma")), r.stdout.strip() or "plasma", lambda x: disparar("distro-atalhos", x))
+        v.addWidget(fraco("Iguais ao Windows: Win e as setas encaixam a janela e sugerem as outras, Win+R e Win+S procuram e executam, Win+Tab mostra as janelas. "
+                          "Nos dois: Win+Z mostra modelos para dividir a tela, Win+I abre as Configurações, e Ctrl+Shift+Esc, o Monitor do sistema."))
         v.addSpacing(10)
         b = QPushButton(QIcon.fromTheme("systemsettings"), "Mais opções de aparência")
         b.clicked.connect(lambda: disparar("systemsettings", "kcm_landingpage"))
