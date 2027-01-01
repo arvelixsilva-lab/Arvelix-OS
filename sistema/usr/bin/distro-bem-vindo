@@ -1174,7 +1174,7 @@ class Janela(QWidget):
             linhas = Path("/usr/share/distro/sites.conf").read_text().splitlines()
         except OSError:
             return []
-        return [tuple(x.split("|")) for x in linhas if x.count("|") == 4 and not x.startswith("#")]
+        return [tuple(x.split("|")) for x in linhas if x.count("|") == 5 and not x.startswith("#")]
 
     def pg_sites(self):
         w, v = self.folha()
@@ -1196,37 +1196,93 @@ class Janela(QWidget):
         c.addWidget(cx)
         self.t_site = Tarefa()
         self.b_site = [b]
-        self.caixa_sites = QVBoxLayout()
+        self.sem_icone = []
+        self.busca_site = QLineEdit()
+        self.busca_site.setPlaceholderText("Procurar nos sites: conversa, governo, Claude…")
+        self.busca_site.setAccessibleName("Procurar sites")
+        self.busca_site.setClearButtonEnabled(True)
+        self.busca_site.textChanged.connect(lambda _: self.filtrar_sites())
         v.addSpacing(4)
+        v.addWidget(self.busca_site)
+        self.caixa_sites = QVBoxLayout()
         v.addLayout(self.caixa_sites)
         v.addStretch()
         self.listar_sites()
         return w, self.t_site
 
     def listar_sites(self):
+        """Cada site fica sempre no mesmo lugar: adicionar só troca o botão por Abrir."""
         while self.caixa_sites.count():
-            self.caixa_sites.takeAt(0).widget().deleteLater()
+            x = self.caixa_sites.takeAt(0).widget()
+            x.hide()
+            x.deleteLater()
         del self.b_site[1:]
         criados = self.sites_criados()
-        ids = {x["id"] for x in criados}
-        prontos = [x for x in self.sites_prontos() if x[0] not in ids]
-        for nome, itens in (("No seu menu", criados), ("Prontos para adicionar", prontos)):
-            if not itens:
-                continue
+        prontos = self.sites_prontos()
+
+        def mesmo(c, p):
+            return c["id"] == p[0] or QUrl(c["url"]).host() == QUrl(p[2]).host() and c["nome"].casefold() == p[1].casefold()
+        grupos = {}
+        usados = set()
+        for p in prontos:
+            c = next((c for c in criados if c["id"] not in usados and mesmo(c, p)), None)
+            if c:
+                usados.add(c["id"])
+            grupos.setdefault(p[5], []).append((c or p, p))
+        meus = [(c, None) for c in criados if c["id"] not in usados]
+        self.grupos_site = []
+        for nome, itens in ([("Criados por você", meus)] if meus else []) + list(grupos.items()):
             q = QWidget()
             g = QGridLayout(q)
-            g.setContentsMargins(0, 0, 0, 8)
+            g.setContentsMargins(0, 6, 0, 6)
             g.setSpacing(12)
-            g.addWidget(QLabel(f"<b>{nome}</b>"), 0, 0)
-            for i, x in enumerate(itens):
-                g.addWidget(self.cartao_site(x), 1 + i // 2, i % 2)
+            g.addWidget(QLabel(f"<b>{html.escape(nome)}</b>"), 0, 0, 1, 2)
             g.setColumnStretch(0, 1)
             g.setColumnStretch(1, 1)
+            cartoes = []
+            for x, p in itens:
+                alvo = self.simples(f"{nome} {x['nome']} {x['url']}" if isinstance(x, dict) else f"{nome} {x[1]} {x[2]}")
+                cartoes.append((alvo, self.cartao_site(x, p)))
+            self.grupos_site.append((q, g, cartoes))
             self.caixa_sites.addWidget(q)
+        self.filtrar_sites()
 
-    def cartao_site(self, x):
+    def filtrar_sites(self):
+        busca = self.simples(self.busca_site.text()).split()
+        for q, g, cartoes in self.grupos_site:
+            n = 0
+            for alvo, c in cartoes:
+                mostra = all(b in alvo for b in busca)
+                g.removeWidget(c)
+                c.setVisible(mostra)
+                if mostra:
+                    g.addWidget(c, 1 + n // 2, n % 2)
+                    n += 1
+            q.setVisible(n > 0)
+
+    def buscar_icones_sites(self):
+        """Ícones que não vêm no sistema, um por vez e só quando a página é aberta."""
+        if not self.sem_icone:
+            return
+        rotulo, url, arq = self.sem_icone.pop(0)
+        p = QProcess(self)
+
+        def fim(*_):
+            try:
+                if arq.is_file():
+                    rotulo.setPixmap(QIcon(str(arq)).pixmap(42, 42))
+            except RuntimeError:        # a lista foi refeita nesse meio-tempo
+                pass
+            self.buscar_icones_sites()
+        p.finished.connect(fim)
+        p.start("distro-site", ["icone", url, str(arq)])
+
+    def cartao_site(self, x, pronto=None):
         criado = isinstance(x, dict)
-        nome, url, icone = (x["nome"], x["url"], x["icone"]) if criado else (x[1], x[2], f"/usr/share/icons/Papirus/64x64/apps/{x[3]}.svg")
+        nome, url, icone = (x["nome"], x["url"], x["icone"]) if criado else (x[1], x[2], "")
+        baixado = Icones.pasta / f"site-{pronto[0]}.png" if pronto else None
+        if pronto and not Path(icone).is_file():
+            icone = f"/usr/share/icons/Papirus/64x64/apps/{pronto[3]}.svg" if pronto[3] else str(baixado)
         q = QFrame()
         q.setObjectName("cartao")
         q.setMinimumHeight(74)
@@ -1237,6 +1293,8 @@ class Janela(QWidget):
         i = QLabel()
         i.setFixedSize(42, 42)
         i.setPixmap(QIcon(icone).pixmap(42, 42) if Path(icone).is_file() else Icones.letra(nome, 42))
+        if pronto and not Path(icone).is_file():
+            self.sem_icone.append((i, url, baixado))
         c = QVBoxLayout()
         c.setSpacing(2)
         c.addStretch()
@@ -1262,8 +1320,8 @@ class Janela(QWidget):
             m.setMenu(menu)
             h.addWidget(m)
         else:
-            args = ["--id", x[0]] + (["--icone", icone] if Path(icone).is_file() else []) + (["--barra"] if x[4] == "b" else [])
-            b.clicked.connect(lambda _=False: self.site(["criar", *args, "--", nome, url], nome))
+            b.clicked.connect(lambda _=False: self.site(["criar", "--id", x[0], *(["--icone", icone] if Path(icone).is_file() else []),
+                                                         *(["--barra"] if x[4] == "b" else []), "--", nome, url], nome))
             self.b_site.append(b)
         return q
 
@@ -1287,7 +1345,7 @@ class Janela(QWidget):
                 u = self.t_site.ultima()
                 self.t_site.rotulo.setText(u[6:] if u.startswith("ERRO: ") else f"Não deu para criar {nome}. Abra os detalhes.")
                 return
-            self.t_site.rotulo.setText(f"{nome} já está no menu iniciar.")
+            self.t_site.rotulo.setText(f"{nome} já está no menu iniciar. Aqui, ele fica no mesmo lugar, com o botão Abrir.")
             if limpar:
                 self.e_site.clear()
                 self.e_site_nome.clear()
@@ -2074,6 +2132,8 @@ class Janela(QWidget):
     def abriu_pagina(self, i):
         if i == self.indice.get("ajuda") and self.p_teste is None:
             self.testar()
+        if i == self.indice.get("sites"):
+            self.buscar_icones_sites()
 
     def por_teste(self, ident, estado, texto="", acao=None, rotulo=None):
         sinal, t, b, nome = self.l_teste[ident]
