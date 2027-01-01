@@ -1,0 +1,247 @@
+#!/usr/bin/python3
+"""Sites como aplicativos: cada um com janela, ícone no menu e login próprios, usando o Firefox.
+
+  distro-site criar [--id ID] [--icone ARQUIVO] [--barra] NOME ENDEREÇO
+  distro-site abrir ID
+  distro-site remover ID
+  distro-site listar
+"""
+import argparse
+import html.parser
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import unicodedata
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+DADOS = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+BASE = DADOS / "arvelix-sites"
+MENU = DADOS / "applications"
+AGENTE = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
+
+PREFS = """// Criado pela Central Arvelix; refeito a cada abertura
+user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
+user_pref("browser.tabs.inTitlebar", 0);
+user_pref("browser.toolbars.bookmarks.visibility", "never");
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.aboutwelcome.enabled", false);
+user_pref("browser.startup.page", 0);
+user_pref("browser.startup.homepage_override.mstone", "ignore");
+user_pref("browser.sessionstore.resume_from_crash", false);
+user_pref("browser.tabs.warnOnClose", false);
+user_pref("browser.tabs.closeWindowWithLastTab", true);
+user_pref("datareporting.policy.dataSubmissionEnabled", false);
+user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
+user_pref("termsofuse.bypassNotification", true);
+user_pref("browser.translations.automaticallyPopup", false);
+user_pref("media.eme.enabled", true);
+user_pref("intl.locale.requested", "");
+"""
+# As abas só aparecem quando há mais de uma: um link que abre em outra página não prende ninguém.
+CSS = """:root:not(:has(.tabbrowser-tab ~ .tabbrowser-tab)) #TabsToolbar { visibility: collapse !important; }
+#PersonalToolbar, #sidebar-main { display: none !important; }
+"""
+CSS_SEM_BARRA = """/* Ctrl+L mostra o endereço; com mais de uma aba aberta, ele fica à vista */
+:root:not(:has(.tabbrowser-tab ~ .tabbrowser-tab)) #nav-bar:not(:focus-within) { max-height: 0 !important; min-height: 0 !important; overflow: hidden !important; border: 0 !important; padding: 0 !important; }
+"""
+
+
+class Erro(Exception):
+    pass
+
+
+def limpar(nome):
+    nome = re.sub(r"\s+", " ", "".join(c for c in nome if c.isprintable())).strip()
+    if not nome:
+        raise Erro("dê um nome para o aplicativo.")
+    return nome[:60]
+
+
+def endereco(u):
+    u = u.strip()
+    if not re.match(r"^[a-z][a-z0-9+.-]*://", u, re.I):
+        u = "https://" + u
+    p = urllib.parse.urlsplit(u)
+    if p.scheme.lower() not in ("http", "https") or not p.hostname or p.username or re.search(r"[\s\"'<>\\`]", u) \
+            or not ("." in p.hostname or p.hostname == "localhost"):
+        raise Erro("esse endereço não parece certo. Exemplo: www.exemplo.com.br")
+    host = p.hostname.encode("idna").decode()
+    return urllib.parse.urlunsplit((p.scheme.lower(), host + (f":{p.port}" if p.port else ""), p.path or "/", p.query, p.fragment))
+
+
+def novo_id(nome):
+    s = "".join(c for c in unicodedata.normalize("NFD", nome.lower()) if not unicodedata.combining(c))
+    s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")[:30] or "site"
+    i, n = s, 2
+    while (BASE / i).exists():
+        i, n = f"{s}-{n}", n + 1
+    return i
+
+
+def conferir_id(i):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", i):
+        raise Erro("identificação inválida.")
+    return i
+
+
+def ler(i):
+    try:
+        return json.loads((BASE / conferir_id(i) / "site.json").read_text())
+    except (OSError, ValueError):
+        raise Erro("esse aplicativo não existe mais.") from None
+
+
+# ------------------------------------------------------------------ ícone
+class Links(html.parser.HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.achados = []
+
+    def handle_starttag(self, tag, attrs):
+        a = {k: v or "" for k, v in attrs}
+        rel = a.get("rel", "").lower()
+        if tag == "link" and a.get("href") and "icon" in rel and "mask" not in rel:
+            tam = max([int(x) for x in re.findall(r"(\d+)x\d+", a.get("sizes", ""))] or [180 if "apple" in rel else 512 if "svg" in a.get("type", "") else 16])
+            self.achados.append((tam, a["href"]))
+
+
+def baixar(u, limite):
+    if urllib.parse.urlsplit(u).scheme not in ("http", "https"):
+        raise ValueError(u)
+    with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": AGENTE}), timeout=12) as r:
+        return r.geturl(), r.read(limite)
+
+
+def icone_do_site(url, destino):
+    """Procura o maior ícone que o site oferece e grava em PNG. Sem ícone, devolve False."""
+    from PyQt6.QtCore import QByteArray, QBuffer, QIODevice, QSize
+    from PyQt6.QtGui import QImageReader
+    candidatos = []
+    try:
+        final, corpo = baixar(url, 600_000)
+        p = Links()
+        p.feed(corpo.decode("utf-8", "replace"))
+        candidatos = [urllib.parse.urljoin(final, h) for _, h in sorted(p.achados, key=lambda x: -x[0])[:4]]
+    except (OSError, ValueError):
+        final = url
+    candidatos += [urllib.parse.urljoin(final, x) for x in ("/apple-touch-icon.png", "/favicon.ico")]
+    for c in candidatos:
+        try:
+            dados = QByteArray(baixar(c, 2_000_000)[1])
+        except (OSError, ValueError):
+            continue
+        b = QBuffer(dados)
+        b.open(QIODevice.OpenModeFlag.ReadOnly)
+        r = QImageReader(b)
+        maior = None
+        if bytes(r.format()) in (b"svg", b"svgz"):
+            r.setScaledSize(QSize(256, 256))
+        for _ in range(max(1, min(r.imageCount(), 12))):      # um .ico traz vários tamanhos
+            img = r.read()
+            if not img.isNull() and img.width() <= 2048 and (maior is None or img.width() > maior.width()):
+                maior = img
+            if not r.jumpToNextImage():
+                break
+        if maior is not None and maior.width() >= 16 and maior.save(str(destino), "PNG"):
+            return True
+    return False
+
+
+# ----------------------------------------------------------------- ações
+def texto_desktop(t):
+    return t.replace("\\", "\\\\").replace("\n", " ")
+
+
+def criar(a):
+    nome, url = limpar(a.nome), endereco(a.endereco)
+    i = conferir_id(a.id) if a.id else novo_id(nome)
+    pasta = BASE / i
+    if (pasta / "site.json").exists():
+        raise Erro(f"{nome} já está no menu.")
+    pasta.mkdir(parents=True, exist_ok=True)
+    os.chmod(pasta, 0o700)
+    icone = "internet-web-browser"
+    if a.icone and Path(a.icone).is_file():
+        destino = pasta / ("icone" + Path(a.icone).suffix.lower())
+        shutil.copyfile(a.icone, destino)
+        icone = str(destino)
+    elif icone_do_site(url, pasta / "icone.png"):
+        icone = str(pasta / "icone.png")
+    (pasta / "site.json").write_text(json.dumps({"id": i, "nome": nome, "url": url, "barra": a.barra, "icone": icone}, ensure_ascii=False))
+    MENU.mkdir(parents=True, exist_ok=True)
+    (MENU / f"arvelix-site-{i}.desktop").write_text(
+        "[Desktop Entry]\nType=Application\n"
+        f"Name={texto_desktop(nome)}\nComment={texto_desktop(urllib.parse.urlsplit(url).hostname)}\n"
+        f"Exec=distro-site abrir {i}\nIcon={texto_desktop(icone)}\nStartupWMClass=arvelix-site-{i}\n"
+        "Categories=Network;\nX-Arvelix-Site=true\n")
+    atualizar_menu()
+    print(i)
+
+
+def atualizar_menu():
+    if shutil.which("kbuildsycoca6"):
+        subprocess.run(["kbuildsycoca6"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def abrir(a):
+    s = ler(a.id)
+    fx = shutil.which("firefox-esr") or shutil.which("firefox")
+    if not fx:
+        raise Erro("o Firefox não está instalado, e os sites como aplicativos dependem dele.")
+    perfil = BASE / s["id"] / "perfil"
+    (perfil / "chrome").mkdir(parents=True, exist_ok=True)
+    (perfil / "user.js").write_text(PREFS)
+    (perfil / "chrome/userChrome.css").write_text(CSS + ("" if s.get("barra") else CSS_SEM_BARRA))
+    classe = f"arvelix-site-{s['id']}"
+    # MOZ_APP_REMOTINGNAME faz a barra de tarefas mostrar o ícone do site, e não o do Firefox
+    amb = dict(os.environ, MOZ_APP_REMOTINGNAME=classe)
+    os.execve(fx, [fx, "--class", classe, "--name", classe, "--profile", str(perfil), "--new-window", s["url"]], amb)
+
+
+def remover(a):
+    i = conferir_id(a.id)
+    (MENU / f"arvelix-site-{i}.desktop").unlink(missing_ok=True)
+    if (BASE / i).is_dir():
+        shutil.rmtree(BASE / i)
+    atualizar_menu()
+
+
+def listar(_a):
+    for p in sorted(BASE.glob("*/site.json")):
+        try:
+            print(json.dumps(json.loads(p.read_text()), ensure_ascii=False))
+        except (OSError, ValueError):
+            pass
+
+
+def main():
+    p = argparse.ArgumentParser(prog="distro-site", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    s = p.add_subparsers(dest="acao", required=True)
+    c = s.add_parser("criar")
+    c.add_argument("--id")
+    c.add_argument("--icone")
+    c.add_argument("--barra", action="store_true")
+    c.add_argument("nome")
+    c.add_argument("endereco")
+    for n in ("abrir", "remover"):
+        s.add_parser(n).add_argument("id")
+    s.add_parser("listar")
+    a = p.parse_args()
+    try:
+        {"criar": criar, "abrir": abrir, "remover": remover, "listar": listar}[a.acao](a)
+    except Erro as e:
+        t = str(e)
+        print("ERRO: " + t[:1].upper() + t[1:])
+        if a.acao == "abrir" and shutil.which("kdialog"):
+            subprocess.run(["kdialog", "--sorry", t[:1].upper() + t[1:]])
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
