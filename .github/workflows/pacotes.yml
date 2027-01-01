@@ -81,6 +81,7 @@ jobs:
       - name: Divisão de tela e atalhos no KWin do Debian 13
         run: |
           apt-get install -y -qq --no-install-recommends kwin-wayland kcalc dbus libglib2.0-bin qt6-wayland qml6-module-org-kde-kirigami > /tmp/i.log 2>&1 || { tail -20 /tmp/i.log; exit 1; }
+          cp /usr/bin/kwin_wayland /tmp/k; mv /tmp/k /usr/bin/kwin_wayland   # a cópia perde a permissão especial, que o contêiner não aceita
           install -m755 .github/testar-encaixe.sh /tmp/testar-encaixe.sh; useradd -m teste
           su teste -c 'timeout 150 dbus-run-session -- bash /tmp/testar-encaixe.sh'
       - name: Conferir a vitrine no Flathub
