@@ -426,6 +426,7 @@ class Janela(QWidget):
         self.pagina("inicio", "Início", "go-home", self.pg_inicio())
         if not PENDRIVE:
             self.pagina("programas", "Programas", "plasmadiscover", *self.pg_programas())
+            self.pagina("sites", "Sites como apps", "internet-web-browser", *self.pg_sites())
         self.pagina("aparencia", "Aparência", "preferences-desktop-theme-global", self.pg_aparencia())
         if not PENDRIVE:
             self.pagina("manutencao", "Drivers e segurança", "security-high", self.pg_manutencao())
@@ -573,7 +574,7 @@ class Janela(QWidget):
                      ("preferences-desktop-theme-global", "Mudar a aparência", "Temas, fotos, cores e ícones", lambda: self.ir("aparencia")),
                      ("edit-undo", "Voltar no tempo", "Desfaça uma mudança que deu errado", lambda: disparar("timeshift-launcher")),
                      ("security-high", "Drivers e segurança", "Placa de vídeo, backup e rede", lambda: self.ir("manutencao")),
-                     ("printer", "Impressoras", "Adicione a que não apareceu sozinha", lambda: disparar("systemsettings", "kcm_printer_manager")),
+                     ("internet-web-browser", "Sites como apps", "WhatsApp, Gov.br ou o que você quiser", lambda: self.ir("sites")),
                      ("network-workgroup", "Conectar à empresa", "Domínio, pastas da rede e GLPI", lambda: self.ir("empresa"))]
         for i, x in enumerate(itens):
             grade.addWidget(self.acao(*x), i // 3, i % 3)
@@ -1152,6 +1153,147 @@ class Janela(QWidget):
         termo = self.busca.text().strip()
         disparar("plasma-discover", *(["--search", termo] if termo else []))
 
+    # --------------------------------------------------------- Sites como apps
+    @staticmethod
+    def sites_criados():
+        try:
+            r = subprocess.run(["distro-site", "listar"], capture_output=True, text=True, timeout=10)
+            return [json.loads(x) for x in r.stdout.splitlines() if x.startswith("{")]
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            return []
+
+    @staticmethod
+    def sites_prontos():
+        try:
+            linhas = Path("/usr/share/distro/sites.conf").read_text().splitlines()
+        except OSError:
+            return []
+        return [tuple(x.split("|")) for x in linhas if x.count("|") == 4 and not x.startswith("#")]
+
+    def pg_sites(self):
+        w, v = self.folha()
+        v.addWidget(titulo("Sites como apps", "O site ganha janela e ícone próprios no menu iniciar. Cada um guarda o seu login, separado do navegador."))
+        c, _ = self.quadro(v, "list-add", "Adicionar um site", "Banco, escola, sistema da empresa: qualquer endereço serve.")
+        cx, f = self.formulario()
+        self.e_site = self.campo(f, "Endereço", "www.exemplo.com.br")
+        self.e_site_nome = self.campo(f, "Nome", "Como vai aparecer no menu")
+        self.c_barra = QCheckBox("Mostrar a barra de endereço")
+        self.c_barra.setChecked(True)
+        f.addRow("", self.c_barra)
+        f.addRow("", fraco("Deixe marcada para bancos, compras e governo: é pelo endereço que você confere se o site é verdadeiro."))
+        b = QPushButton("Criar app")
+        b.setObjectName("principal")
+        b.clicked.connect(self.criar_site)
+        self.e_site_nome.returnPressed.connect(self.criar_site)
+        f.addRow("", b)
+        f.setAlignment(b, Qt.AlignmentFlag.AlignLeft)
+        c.addWidget(cx)
+        self.t_site = Tarefa()
+        self.b_site = [b]
+        self.caixa_sites = QVBoxLayout()
+        v.addSpacing(4)
+        v.addLayout(self.caixa_sites)
+        v.addStretch()
+        self.listar_sites()
+        return w, self.t_site
+
+    def listar_sites(self):
+        while self.caixa_sites.count():
+            self.caixa_sites.takeAt(0).widget().deleteLater()
+        del self.b_site[1:]
+        criados = self.sites_criados()
+        ids = {x["id"] for x in criados}
+        prontos = [x for x in self.sites_prontos() if x[0] not in ids]
+        for nome, itens in (("No seu menu", criados), ("Prontos para adicionar", prontos)):
+            if not itens:
+                continue
+            q = QWidget()
+            g = QGridLayout(q)
+            g.setContentsMargins(0, 0, 0, 8)
+            g.setSpacing(12)
+            g.addWidget(QLabel(f"<b>{nome}</b>"), 0, 0)
+            for i, x in enumerate(itens):
+                g.addWidget(self.cartao_site(x), 1 + i // 2, i % 2)
+            g.setColumnStretch(0, 1)
+            g.setColumnStretch(1, 1)
+            self.caixa_sites.addWidget(q)
+
+    def cartao_site(self, x):
+        criado = isinstance(x, dict)
+        nome, url, icone = (x["nome"], x["url"], x["icone"]) if criado else (x[1], x[2], f"/usr/share/icons/Papirus/64x64/apps/{x[3]}.svg")
+        q = QFrame()
+        q.setObjectName("cartao")
+        q.setMinimumHeight(74)
+        q.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        h = QHBoxLayout(q)
+        h.setContentsMargins(14, 10, 12, 10)
+        h.setSpacing(12)
+        i = QLabel()
+        i.setFixedSize(42, 42)
+        i.setPixmap(QIcon(icone).pixmap(42, 42) if Path(icone).is_file() else Icones.letra(nome, 42))
+        c = QVBoxLayout()
+        c.setSpacing(2)
+        c.addStretch()
+        t = QLabel(f"<b>{html.escape(nome)}</b>")
+        t.setWordWrap(True)
+        c.addWidget(t)
+        c.addWidget(fraco(html.escape(QUrl(url).host().removeprefix("www."))))
+        c.addStretch()
+        h.addWidget(i)
+        h.addLayout(c, 1)
+        b = QPushButton("Abrir" if criado else "Adicionar")
+        b.setAccessibleName(f"{b.text()}: {nome}")
+        b.setObjectName("" if criado else "principal")
+        h.addWidget(b)
+        if criado:
+            b.clicked.connect(lambda _=False: disparar("distro-site", "abrir", x["id"]))
+            m = QToolButton()
+            m.setText("⋮")
+            m.setAccessibleName(f"Mais opções de {nome}")
+            m.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+            menu = QMenu(m)
+            menu.addAction("Remover", lambda: self.remover_site(x))
+            m.setMenu(menu)
+            h.addWidget(m)
+        else:
+            args = ["--id", x[0]] + (["--icone", icone] if Path(icone).is_file() else []) + (["--barra"] if x[4] == "b" else [])
+            b.clicked.connect(lambda _=False: self.site(["criar", *args, "--", nome, url], nome))
+            self.b_site.append(b)
+        return q
+
+    def criar_site(self):
+        url, nome = self.e_site.text().strip(), self.e_site_nome.text().strip()
+        if not url:
+            self.e_site.setFocus()
+            return
+        if not nome:
+            nome = QUrl.fromUserInput(url).host().removeprefix("www.").split(".")[0].capitalize() or url
+        self.site(["criar"] + (["--barra"] if self.c_barra.isChecked() else []) + ["--", nome, url], nome, limpar=True)
+
+    def site(self, args, nome, limpar=False):
+        for b in self.b_site:
+            b.setEnabled(False)
+
+        def fim(codigo):
+            self.listar_sites()
+            self.b_site[0].setEnabled(True)
+            if codigo:
+                u = self.t_site.ultima()
+                self.t_site.rotulo.setText(u[6:] if u.startswith("ERRO: ") else f"Não deu para criar {nome}. Abra os detalhes.")
+                return
+            self.t_site.rotulo.setText(f"{nome} já está no menu iniciar.")
+            if limpar:
+                self.e_site.clear()
+                self.e_site_nome.clear()
+
+        self.t_site.rodar(f"Criando {nome}…", ["distro-site", *args], fim)
+
+    def remover_site(self, x):
+        r = QMessageBox.question(self, NOME, f"Remover {x['nome']} do menu? O login guardado nele será apagado deste computador. Sua conta no site não muda.")
+        if r == QMessageBox.StandardButton.Yes:
+            subprocess.run(["distro-site", "remover", x["id"]])
+            self.listar_sites()
+
     # --------------------------------------------------- Programas do Windows
     def pg_windows(self, exe):
         w, v = self.folha()
@@ -1472,7 +1614,7 @@ def main():
         exe = resto[0] if resto else ""
     if primeira and not PENDRIVE:
         Janela.lembrar(False)   # abre sozinho só na primeira vez
-    j = Janela(exe, next((a[2:] for a in arg if a in ("--empresa", "--programas", "--aparencia", "--manutencao")), "inicio"))
+    j = Janela(exe, next((a[2:] for a in arg if a in ("--empresa", "--programas", "--sites", "--aparencia", "--manutencao")), "inicio"))
     j.show()
     return app.exec()
 
