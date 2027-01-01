@@ -741,7 +741,7 @@ class Janela(QWidget):
             g_modo.addButton(b)
             self.b_modo[modo] = b
             h.addWidget(b)
-        d = QLabel("Automático: claro das 6h às 18h, escuro à noite.")
+        d = QLabel("Automático: claro das 6h às 18h.")
         d.setEnabled(False)
         h.addWidget(d)
         h.addStretch()
