@@ -5,6 +5,7 @@
   distro-site abrir ID
   distro-site remover ID
   distro-site listar
+  distro-site icone ENDEREÇO ARQUIVO.png      busca o ícone do site
 """
 import argparse
 import html.parser
@@ -212,6 +213,13 @@ def remover(a):
     atualizar_menu()
 
 
+def icone(a):
+    destino = Path(a.arquivo)
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    if not icone_do_site(endereco(a.endereco), destino):
+        raise Erro("esse site não oferece ícone.")
+
+
 def listar(_a):
     for p in sorted(BASE.glob("*/site.json")):
         try:
@@ -232,9 +240,12 @@ def main():
     for n in ("abrir", "remover"):
         s.add_parser(n).add_argument("id")
     s.add_parser("listar")
+    i = s.add_parser("icone")
+    i.add_argument("endereco")
+    i.add_argument("arquivo")
     a = p.parse_args()
     try:
-        {"criar": criar, "abrir": abrir, "remover": remover, "listar": listar}[a.acao](a)
+        {"criar": criar, "abrir": abrir, "remover": remover, "listar": listar, "icone": icone}[a.acao](a)
     except Erro as e:
         t = str(e)
         print("ERRO: " + t[:1].upper() + t[1:])
