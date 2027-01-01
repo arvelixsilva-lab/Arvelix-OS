@@ -6,19 +6,24 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from PyQt6.QtCore import QProcess, QProcessEnvironment, QSize, Qt
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPixmap
-from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
+from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QColorDialog, QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
                              QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-                             QScrollArea, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
+                             QScrollArea, QStackedWidget, QTabBar, QToolButton, QVBoxLayout, QWidget)
 
 NOME = "@NOME@"
 VERSAO = "@VERSAO@"
 MARCA = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "distro-bem-vindo.feito"
 PENDRIVE = Path("/run/live/medium").exists()
 MINIATURAS = "/usr/share/distro/temas/{}-{}.png"
+CREDITOS = "/usr/share/doc/arvelix-fotos/CREDITOS.txt"
+# Texto branco precisa ser legível sobre todas elas
+CORES = [("Azul", "#1a73d9"), ("Turquesa", "#0f8291"), ("Verde", "#1f8a4c"), ("Oliva", "#6f7d1c"), ("Laranja", "#c9580a"),
+         ("Vermelho", "#cc2f3b"), ("Rosa", "#c6357f"), ("Roxo", "#7d4cc9"), ("Marrom", "#8f5f38"), ("Grafite", "#5a6678")]
 
 
 def ler_temas():
@@ -88,6 +93,23 @@ def miniatura(caminho, w=250, h=140, raio=10):
         p.drawPixmap((w - orig.width()) // 2, (h - orig.height()) // 2, orig)
     p.end()
     return QIcon(saida)
+
+
+def amostra_icones(pasta, w=196, h=110):
+    """Quatro ícones conhecidos do conjunto, para comparar antes de escolher."""
+    pm = QPixmap(w, h)
+    pm.fill(QApplication.palette().base().color())
+    p = QPainter(pm)
+    for i, nomes in enumerate((("folder", "inode-directory"), ("internet-web-browser",), ("system-file-manager",), ("preferences-system",))):
+        for nome in nomes:
+            arq = next((a for t in ("48x48", "64", "48") for d in ("places", "apps", "categories", "preferences")
+                        for a in (Path("/usr/share/icons", pasta, t, d, nome + ".svg"), Path("/usr/share/icons", pasta, d, t, nome + ".svg"))
+                        if a.exists()), None)
+            if arq:
+                p.drawPixmap(10 + i * 46, (h - 40) // 2, QIcon(str(arq)).pixmap(40, 40))
+                break
+    p.end()
+    return QIcon(pm)
 
 
 def miniatura_barra(estilo, w=196, h=110):
@@ -268,7 +290,7 @@ class Janela(QWidget):
             self.linha(v, "network-wireless", "Testar antes", "Veja se o Wi-Fi, o som e a tela funcionam bem neste computador.",
                        "Abrir ajustes", lambda: disparar("systemsettings"))
         else:
-            self.linha(v, "preferences-desktop-theme-global", "Deixe com a sua cara", "Temas com paisagens do Brasil e de tecnologia, claros e escuros.", "Personalizar", lambda: self.ir("aparencia"))
+            self.linha(v, "preferences-desktop-theme-global", "Deixe com a sua cara", "Mais de vinte temas, com fotos reais do Brasil, cores, ícones e papel de parede.", "Personalizar", lambda: self.ir("aparencia"))
             self.linha(v, "plasmadiscover", "Instale seus programas", "Chrome, WhatsApp, Spotify, Zoom e outros.", "Escolher", lambda: self.ir("programas"))
             self.linha(v, "security-high", "Drivers, atualizações e restauração", "Placa de vídeo NVIDIA e pontos de restauração.", "Ver", lambda: self.ir("manutencao"))
             self.linha(v, "printer", "Impressora", "A maioria aparece sozinha. Se a sua não apareceu, adicione aqui.", "Adicionar", lambda: disparar("systemsettings", "kcm_printer_manager"))
@@ -321,58 +343,266 @@ class Janela(QWidget):
         grupo.addButton(b)
         return b
 
+    @staticmethod
+    def preferencia(chave, padrao=""):
+        """Escolhas guardadas pelo distro-tema."""
+        try:
+            linhas = (MARCA.parent / "distro-aparencia").read_text().splitlines()
+        except OSError:
+            return padrao
+        return next((x.split("=", 1)[1] for x in reversed(linhas) if x.startswith(chave + "=")), "") or padrao
+
     def pg_aparencia(self):
         w, v = self.folha()
         v.addWidget(titulo("Aparência", "Clique para aplicar na hora. Dá para trocar quando quiser."))
         partes = self.tema_atual().split(".")
         self.tema_id, self.modo = partes[1:3] if len(partes) == 3 and partes[0] == "distro" else (None, "claro")
+        self.auto = self.preferencia("modo") == "auto"
+        # QTabBar com as páginas soltas: num QTabWidget, todas ficariam com a altura da maior
+        abas = QTabBar()
+        abas.setDrawBase(False)
+        abas.setExpanding(False)
+        v.addWidget(abas)
+        paginas = []
+        for nome, icone, conteudo in (("Temas", "preferences-desktop-theme-global", self.aba_temas()),
+                                      ("Papel de parede", "preferences-desktop-wallpaper", self.aba_fundo()),
+                                      ("Cores e ícones", "preferences-desktop-color", self.aba_cores()),
+                                      ("Barra e janelas", "preferences-system-windows", self.aba_barra())):
+            abas.addTab(QIcon.fromTheme(icone), nome)
+            conteudo.setVisible(not paginas)
+            paginas.append(conteudo)
+            v.addWidget(conteudo)
+        abas.currentChanged.connect(lambda i: [p.setVisible(k == i) for k, p in enumerate(paginas)])
+        v.addStretch()
+        return w
 
+    @staticmethod
+    def aba():
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setContentsMargins(0, 14, 0, 0)
+        v.setSpacing(10)
+        return w, v
+
+    @staticmethod
+    def grade():
+        g = QGridLayout()
+        g.setHorizontalSpacing(10)
+        g.setVerticalSpacing(10)
+        g.setColumnStretch(3, 1)
+        return g
+
+    def aba_temas(self):
+        w, v = self.aba()
         h = QHBoxLayout()
         h.addWidget(QLabel("<b>Modo</b>"))
         g_modo = QButtonGroup(self)
-        for modo, nome, icone in (("claro", "Claro", "weather-clear"), ("escuro", "Escuro", "weather-clear-night")):
+        for modo, nome, icone in (("claro", "Claro", "weather-clear"), ("escuro", "Escuro", "weather-clear-night"),
+                                  ("auto", "Automático", "clock")):
             b = QPushButton(QIcon.fromTheme(icone), nome)
             b.setCheckable(True)
-            b.setChecked(modo == self.modo)
+            b.setChecked(modo == ("auto" if self.auto else self.modo))
             b.setMinimumWidth(110)
             b.clicked.connect(lambda _=False, m=modo: self.mudar_modo(m))
             g_modo.addButton(b)
             h.addWidget(b)
+        d = QLabel("Automático: claro das 6h às 18h, escuro à noite.")
+        d.setEnabled(False)
+        h.addWidget(d)
+        h.addStretch()
+        v.addLayout(h)
+        self.cartoes = {}
+        g_tema = QButtonGroup(self)
+        grupos = {}
+        for ident, nome, grupo in ler_temas():
+            grupos.setdefault(grupo, []).append((ident, nome))
+        for grupo, temas in grupos.items():
+            v.addSpacing(4)
+            v.addWidget(QLabel(f"<b>{html.escape(grupo)}</b>"))
+            grade = self.grade()
+            for i, (ident, nome) in enumerate(temas):
+                b = self.cartao(nome, miniatura(MINIATURAS.format(ident, self.modo), 196, 110), ident == self.tema_id, g_tema,
+                                lambda t=ident: self.mudar_tema(t))
+                self.cartoes[ident] = b
+                grade.addWidget(b, i // 3, i % 3)
+            v.addLayout(grade)
+        if Path(CREDITOS).exists():
+            c = QLabel(f'Fotos de autores do Wikimedia Commons. <a href="file://{CREDITOS}">Créditos e licenças</a>')
+            c.setOpenExternalLinks(True)
+            v.addWidget(c)
+        return w
+
+    def aba_fundo(self):
+        w, v = self.aba()
+        t = QLabel("Use uma foto sua, ou misture: o papel de parede de um tema com as cores de outro.")
+        t.setWordWrap(True)
+        v.addWidget(t)
+        h = QHBoxLayout()
+        b = QPushButton(QIcon.fromTheme("document-open"), "Escolher uma foto minha…")
+        b.clicked.connect(self.foto_minha)
+        h.addWidget(b)
+        b = QPushButton(QIcon.fromTheme("edit-undo"), "Voltar ao do tema")
+        b.clicked.connect(lambda: self.mudar_fundo("tema"))
+        h.addWidget(b)
+        h.addStretch()
+        v.addLayout(h)
+        self.g_fundo = QButtonGroup(self)
+        atual = self.preferencia("fundo")
+        grade = self.grade()
+        i = 0
+        for ident, nome, _ in ler_temas():
+            for modo in ("claro", "escuro"):
+                arq = next(iter(sorted(Path(f"/usr/share/wallpapers/distro-{ident}-{modo}/contents/images").glob("3840x2160.*"))), None)
+                if arq:
+                    b = self.cartao(f"{nome}, {modo}", miniatura(MINIATURAS.format(ident, modo), 196, 110), str(arq) == atual, self.g_fundo,
+                                    lambda a=str(arq): self.mudar_fundo(a))
+                    grade.addWidget(b, i // 3, i % 3)
+                    i += 1
+        v.addLayout(grade)
+        return w
+
+    def foto_minha(self):
+        r = subprocess.run(["xdg-user-dir", "PICTURES"], capture_output=True, text=True)
+        arq, _ = QFileDialog.getOpenFileName(self, "Escolher papel de parede", r.stdout.strip() or str(Path.home()),
+                                             "Imagens (*.jpg *.jpeg *.png *.webp *.avif *.jxl)")
+        if arq:
+            self.mudar_fundo(arq)
+
+    def mudar_fundo(self, arq):
+        if arq == "tema" or not self.g_fundo.checkedButton():
+            self.desmarcar(self.g_fundo)
+        disparar("distro-tema", "--fundo", arq)
+
+    @staticmethod
+    def desmarcar(grupo):
+        grupo.setExclusive(False)
+        for b in grupo.buttons():
+            b.setChecked(False)
+        grupo.setExclusive(True)
+
+    def aba_cores(self):
+        w, v = self.aba()
+        v.addWidget(QLabel("<b>Cor de destaque</b>"))
+        self.g_cor = QButtonGroup(self)
+        atual = self.preferencia("cor", "tema")
+        h = QHBoxLayout()
+        h.setSpacing(8)
+        b = QPushButton("A do tema")
+        b.setCheckable(True)
+        b.setChecked(atual == "tema")
+        b.clicked.connect(lambda: disparar("distro-tema", "--cor", "tema"))
+        self.g_cor.addButton(b)
+        h.addWidget(b)
+        for nome, cor in CORES:
+            b = QPushButton(checkable=True)
+            b.setFixedSize(36, 36)
+            b.setToolTip(nome)
+            b.setAccessibleName(f"Cor de destaque: {nome}")
+            b.setStyleSheet(f"QPushButton{{background:{cor};border:2px solid transparent;border-radius:18px}}"
+                            "QPushButton:checked{border:4px solid palette(window);outline:none}"
+                            "QPushButton:focus,QPushButton:hover{border:2px solid palette(text)}")
+            b.toggled.connect(lambda sim, k=b: k.setText("✓" if sim else ""))
+            b.setStyleSheet(b.styleSheet() + "QPushButton{color:white;font-weight:bold;font-size:16px}")
+            b.setChecked(cor == atual)
+            b.clicked.connect(lambda _=False, c=cor: disparar("distro-tema", "--cor", c))
+            self.g_cor.addButton(b)
+            h.addWidget(b)
+        b = QPushButton("Outra…")
+        b.clicked.connect(self.outra_cor)
+        h.addWidget(b)
         h.addStretch()
         v.addLayout(h)
 
-        self.cartoes = {}
-        g_tema = QButtonGroup(self)
-        grade = QGridLayout()
-        grade.setHorizontalSpacing(10)
-        grade.setVerticalSpacing(10)
-        grade.setColumnStretch(3, 1)
-        for i, (ident, nome, _grupo) in enumerate(ler_temas()):
-            b = self.cartao(nome, miniatura(MINIATURAS.format(ident, self.modo), 196, 110), ident == self.tema_id, g_tema,
-                            lambda t=ident: self.mudar_tema(t))
-            self.cartoes[ident] = b
-            grade.addWidget(b, i // 3, i % 3)
-        v.addWidget(QLabel("<b>Tema</b>"))
-        v.addLayout(grade)
+        v.addSpacing(10)
+        v.addWidget(QLabel("<b>Ícones</b>"))
+        g = QButtonGroup(self)
+        h = QHBoxLayout()
+        h.setSpacing(10)
+        atual = self.preferencia("icones", "tema")
+        for chave, nome, pasta in (("tema", "Breeze", "breeze"), ("papirus", "Papirus, coloridos", "Papirus")):
+            if Path("/usr/share/icons", pasta).is_dir():
+                h.addWidget(self.cartao(nome, amostra_icones(pasta), chave == atual, g, lambda c=chave: disparar("distro-tema", "--icones", c)))
+        h.addStretch()
+        v.addLayout(h)
+        d = QLabel("Programas abertos trocam os ícones ao serem reabertos.")
+        d.setEnabled(False)
+        v.addWidget(d)
 
-        v.addSpacing(6)
+        v.addSpacing(10)
+        v.addWidget(QLabel("<b>Ponteiro do mouse</b>"))
+        g = QButtonGroup(self)
+        h = QHBoxLayout()
+        h.setSpacing(10)
+        atual = self.preferencia("cursor", "breeze_cursors")
+        for chave, nome in (("breeze_cursors", "Escuro"), ("Breeze_Light", "Claro"), ("Bibata-Modern-Ice", "Arredondado claro"),
+                            ("Bibata-Modern-Classic", "Arredondado escuro"), ("Bibata-Modern-Amber", "Arredondado âmbar")):
+            if Path("/usr/share/icons", chave, "cursors").is_dir():
+                b = QPushButton(nome)
+                b.setCheckable(True)
+                b.setChecked(chave == atual)
+                b.clicked.connect(lambda _=False, c=chave: disparar("distro-tema", "--cursor", c))
+                g.addButton(b)
+                h.addWidget(b)
+        h.addStretch()
+        v.addLayout(h)
+        return w
+
+    def outra_cor(self):
+        c = QColorDialog.getColor(QColor(self.preferencia("cor", CORES[0][1])), self, "Cor de destaque")
+        if c.isValid():
+            self.desmarcar(self.g_cor)
+            disparar("distro-tema", "--cor", c.name())
+
+    def aba_barra(self):
+        w, v = self.aba()
         v.addWidget(QLabel("<b>Barra de tarefas</b>"))
         h = QHBoxLayout()
         h.setSpacing(10)
         g_barra = QButtonGroup(self)
         try:
-            atual = (MARCA.parent / "distro-barra").read_text().strip()
+            partes = (MARCA.parent / "distro-barra").read_text().split()
         except OSError:
-            atual = "esquerda"
+            partes = []
+        self.barra = partes[0] if partes else "esquerda"
+        self.tamanho = partes[1] if len(partes) > 1 else "normal"
+
+        def aplicar(estilo=None, tamanho=None):
+            self.barra, self.tamanho = estilo or self.barra, tamanho or self.tamanho
+            disparar("distro-barra", self.barra, self.tamanho)
+
         for estilo, nome in (("esquerda", "À esquerda"), ("centro", "No centro"), ("dock", "Dock flutuante")):
-            h.addWidget(self.cartao(nome, miniatura_barra(estilo), estilo == atual, g_barra, lambda e=estilo: disparar("distro-barra", e)))
+            h.addWidget(self.cartao(nome, miniatura_barra(estilo), estilo == self.barra, g_barra, lambda e=estilo: aplicar(estilo=e)))
         h.addStretch()
         v.addLayout(h)
+
+        def opcoes(rotulo, itens, atual, acao):
+            h = QHBoxLayout()
+            r = QLabel(rotulo)
+            r.setMinimumWidth(190)
+            h.addWidget(r)
+            g = QButtonGroup(self)
+            for chave, nome in itens:
+                b = QPushButton(nome)
+                b.setCheckable(True)
+                b.setChecked(chave == atual)
+                b.setMinimumWidth(100)
+                b.clicked.connect(lambda _=False, c=chave: acao(c))
+                g.addButton(b)
+                h.addWidget(b)
+            h.addStretch()
+            v.addLayout(h)
+
+        v.addSpacing(4)
+        opcoes("Tamanho da barra", (("pequena", "Pequena"), ("normal", "Normal"), ("grande", "Grande")), self.tamanho, lambda t: aplicar(tamanho=t))
+        v.addSpacing(10)
+        v.addWidget(QLabel("<b>Janelas</b>"))
+        r = subprocess.run(["kreadconfig6", "--file", "kwinrc", "--group", "org.kde.kdecoration2", "--key", "ButtonsOnLeft"], capture_output=True, text=True)
+        opcoes("Botões de fechar e minimizar", (("direita", "À direita"), ("esquerda", "À esquerda")), "esquerda" if "X" in r.stdout else "direita",
+               lambda x: disparar("distro-janelas", x))
+        v.addSpacing(10)
         b = QPushButton(QIcon.fromTheme("systemsettings"), "Mais opções de aparência")
         b.clicked.connect(lambda: disparar("systemsettings", "kcm_landingpage"))
-        v.addSpacing(6)
         v.addWidget(b, 0, Qt.AlignmentFlag.AlignLeft)
-        v.addStretch()
         return w
 
     @staticmethod
@@ -386,12 +616,14 @@ class Janela(QWidget):
 
     def mudar_tema(self, ident):
         self.tema_id = ident
-        disparar("distro-tema", ident, self.modo)
+        self.desmarcar(self.g_fundo)
+        disparar("distro-tema", ident, "auto" if self.auto else self.modo)
 
     def mudar_modo(self, modo):
-        self.modo = modo
+        self.auto = modo == "auto"
+        self.modo = ("claro" if 6 <= time.localtime().tm_hour < 18 else "escuro") if self.auto else modo
         for ident, b in self.cartoes.items():
-            b.setIcon(miniatura(MINIATURAS.format(ident, modo), 196, 110))
+            b.setIcon(miniatura(MINIATURAS.format(ident, self.modo), 196, 110))
         self.tema_id = self.tema_id or "@IDENTIDADE@"
         self.cartoes[self.tema_id].setChecked(True)
         disparar("distro-tema", self.tema_id, modo)

@@ -20,9 +20,12 @@ foto() {
     larg=$(identify -format '%w' "$1[0]")
     [ "$larg" -ge 1920 ] || echo "AVISO: $1 tem só $larg px de largura e pode ficar borrada." >&2
     [ "${3:-}" != escurecer ] || extra=(-modulate 50,75 -fill '#0a1838' -colorize 25)
-    convert "$1[0]" -auto-orient -resize 3840x2160^ -gravity center -extent 3840x2160 "${extra[@]}" -strip -quality 90 "$2"
+    convert "$1[0]" -auto-orient -resize 3840x2160^ -gravity center -extent 3840x2160 "${extra[@]}" -strip -quality 84 "$2"
 }
-achar() { find marca/fotos -maxdepth 1 -type f -iregex "marca/fotos/$1\.\(jpe?g\|png\|webp\)" | head -1; }
+# Uma foto sua em marca/fotos tem preferência sobre a baixada
+achar() { find marca/fotos marca/fotos/baixadas -maxdepth 1 -type f -iregex ".*/$1\.\(jpe?g\|png\|webp\)" | head -1; }
+credito() { grep "^$1|" marca/fotos/lista.conf || true; }
+./marca/fotos/baixar.sh
 
 # Sem site próprio, as linhas de endereço (opcionais) ficam de fora
 case "$SITE" in *example.*) sed -i '/_URL=/d' "$D/usr/share/distro/os-release"; echo "AVISO: SITE em distro.conf ainda é de exemplo." >&2 ;; esac
@@ -40,7 +43,10 @@ while IFS='|' read -r id nome grupo _ _; do
         if [ -n "$propria" ]; then foto "$propria" "$I.jpg"; I="$I.jpg"
         elif [ -n "$clara" ]; then foto "$clara" "$I.jpg" escurecer; I="$I.jpg"
         else cp "marca/fundos/$id-$modo.png" "$I.png"; I="$I.png"; fi
-        printf '{"KPlugin":{"Id":"distro-%s-%s","Name":"%s %s","License":"CC-BY-SA-4.0"}}\n' "$id" $modo "$nome" $modo > "$W/metadata.json"
+        # autor e licença aparecem nas configurações de papel de parede
+        c=$(credito "$id-$modo"); [ -n "$c" ] || c=$(credito "$id-claro")
+        IFS='|' read -r _ _ autor licenca _ _ <<< "${c:-||$NOME|CC-BY-SA-4.0||}"
+        printf '{"KPlugin":{"Id":"distro-%s-%s","Name":"%s %s","Authors":[{"Name":"%s"}],"License":"%s"}}\n' "$id" $modo "$nome" $modo "$autor" "$licenca" > "$W/metadata.json"
         convert "$I" -resize 480x "$D/usr/share/distro/temas/$id-$modo.png"
         L="$D/usr/share/plasma/look-and-feel/distro.$id.$modo"
         mkdir -p "$L"; cp -r modelos/tema/. "$L/"
@@ -70,7 +76,21 @@ find marca/fotos/extras -type f -iregex '.*\.\(jpe?g\|png\|webp\)' | sort | whil
     foto "$f" "$W/contents/images/3840x2160.jpg"
     printf '{"KPlugin":{"Id":"%s","Name":"%s"}}\n' "$(basename "$W")" "$(echo "$n" | tr '_-' '  ')" > "$W/metadata.json"
 done
-install -Dm644 marca/fotos/CREDITOS.txt "$D/usr/share/doc/distro/CREDITOS-FOTOS.txt"
+# Créditos, como pedem as licenças CC BY e CC BY-SA
+mkdir -p "$D/usr/share/doc/arvelix-fotos"
+{
+    echo "FOTOS DO $NOME"
+    echo
+    echo "As fotos foram recortadas em 16:9 e redimensionadas; as versões escuras também foram escurecidas."
+    echo "As versões alteradas seguem a mesma licença da foto original."
+    while IFS='|' read -r id _ autor licenca titulo _; do
+        case "$id" in ''|\#*) continue ;; esac
+        tipo=${licenca#CC }; tipo=${tipo% *}
+        printf '\n%s (tema %s)\n  Autor: %s\n  Licença: %s, https://creativecommons.org/licenses/%s/%s/\n  Original: https://commons.wikimedia.org/wiki/File:%s\n' \
+            "$titulo" "${id%-*}" "$autor" "$licenca" "$(echo "$tipo" | tr '[:upper:]' '[:lower:]')" "${licenca##* }" "$(echo "$titulo" | tr ' ' '_')"
+    done < marca/fotos/lista.conf
+    echo; sed 1,2d marca/fotos/CREDITOS.txt
+} > "$D/usr/share/doc/arvelix-fotos/CREDITOS.txt"
 # Logotipo
 install -Dm644 marca/logos/$IDENTIDADE.svg "$D/usr/share/icons/hicolor/scalable/apps/distro-logo.svg"
 install -Dm644 marca/logos/$IDENTIDADE.png "$D/usr/share/pixmaps/distro-logo.png"

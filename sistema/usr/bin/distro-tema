@@ -1,19 +1,98 @@
 #!/bin/sh
-# Aplica um tema:  distro-tema arara|litoral|chapada|amazonia|cruzeiro|calcadao claro|escuro
-fundo=$(ls "/usr/share/wallpapers/distro-$1-$2/contents/images/"3840x2160.* 2>/dev/null | head -1)
-if [ $# -ne 2 ] || [ ! -f "$fundo" ]; then
-    echo "uso: distro-tema TEMA claro|escuro" >&2
+# Aparência do sistema. As escolhas ficam em ~/.config/distro-aparencia e valem também ao trocar de tema.
+#   distro-tema TEMA claro|escuro|auto     auto: claro das 6h às 18h, escuro no resto
+#   distro-tema --cor '#RRGGBB'|tema       cor de destaque
+#   distro-tema --icones tema|papirus
+#   distro-tema --cursor NOME              ex.: breeze_cursors
+#   distro-tema --fundo ARQUIVO|tema       papel de parede
+#   distro-tema --hora                     usado pelo temporizador do modo automático
+C="${XDG_CONFIG_HOME:-$HOME/.config}/distro-aparencia"
+ler() { sed -n "s/^$1=//p" "$C" 2>/dev/null | tail -1; }
+guardar() {
+    mkdir -p "$(dirname "$C")"
+    { grep -v "^$1=" "$C" 2>/dev/null; echo "$1=$2"; } > "$C.novo"; mv "$C.novo" "$C"
+}
+uso() {
+    sed -n '2,8s/^# \{0,1\}//p' "$0" >&2
     echo "temas: $(grep -v '^#' /usr/share/distro/temas.conf | cut -d'|' -f1 | tr '\n' ' ')" >&2
     exit 2
-fi
-plasma-apply-lookandfeel -a "distro.$1.$2"
-plasma-apply-colorscheme "Distro-$1-$2"   # atualiza na hora as janelas já abertas
-plasma-apply-wallpaperimage "$fundo"
-# Na primeira troca a barra pode guardar as cores antigas; alternar o estilo do Plasma a redesenha.
-outro=breeze-dark; [ "$2" = claro ] || outro=breeze-light
-if [ -d "/usr/share/plasma/desktoptheme/$outro" ]; then
+}
+da_hora() { h=$(date +%H); if [ "$h" -ge 6 ] && [ "$h" -lt 18 ]; then echo claro; else echo escuro; fi; }
+
+atual=$(kreadconfig6 --file kdeglobals --group KDE --key LookAndFeelPackage)   # distro.TEMA.MODO
+case "$atual" in
+    distro.*.*) tema=${atual#distro.}; modo=${tema#*.}; tema=${tema%.*} ;;
+    *) tema=$(cat /usr/share/distro/identidade); modo=claro ;;
+esac
+
+cores() {
+    cor=$(ler cor); esquema="Distro-$tema-$modo"
+    # o Plasma ignora o pedido se o esquema já é o atual; passar por outro obriga a redesenhar
+    [ "$(kreadconfig6 --file kdeglobals --group General --key ColorScheme)" != "$esquema" ] || plasma-apply-colorscheme BreezeClassic >/dev/null 2>&1
+    kwriteconfig6 --file kdeglobals --group General --key AccentColor --delete
+    plasma-apply-colorscheme "$esquema" >/dev/null
+    case "$cor" in
+        \#*)
+            plasma-apply-colorscheme --accent-color "$cor" >/dev/null
+            # o Plasma avisa os programas antes de gravar a cor; este segundo aviso os faz ler o valor novo
+            sleep 0.5
+            gdbus emit --session --object-path /KGlobalSettings --signal org.kde.KGlobalSettings.notifyChange 0 0 ;;
+    esac
+}
+icones() {
+    if [ "$modo" = claro ]; then i=breeze; else i=breeze-dark; fi
+    if [ "$(ler icones)" = papirus ]; then if [ "$modo" = claro ]; then i=Papirus-Light; else i=Papirus-Dark; fi; fi
+    [ -d "/usr/share/icons/$i" ] || return 0
+    for m in /usr/lib/*/libexec/plasma-changeicons; do [ ! -x "$m" ] || "$m" "$i" >/dev/null 2>&1; done
+}
+cursor() {
+    c=$(ler cursor)
+    if [ -n "$c" ] && [ -d "/usr/share/icons/$c/cursors" ]; then plasma-apply-cursortheme "$c" >/dev/null; fi
+}
+fundo() {
+    f=$(ler fundo)
+    [ -n "$f" ] && [ -f "$f" ] || f=$(find "/usr/share/wallpapers/distro-$tema-$modo/contents/images" -name '3840x2160.*' 2>/dev/null | head -1)
+    [ -z "$f" ] || plasma-apply-wallpaperimage "$f" >/dev/null
+}
+barra() {
+    # Na primeira troca a barra pode guardar as cores antigas; alternar o estilo do Plasma a redesenha.
+    outro=breeze-dark; [ "$modo" = claro ] || outro=breeze-light
+    [ -d "/usr/share/plasma/desktoptheme/$outro" ] || return 0
     sleep 1
     plasma-apply-desktoptheme "$outro" >/dev/null 2>&1
     plasma-apply-desktoptheme default >/dev/null 2>&1
-fi
+}
+aplicar() {
+    plasma-apply-lookandfeel -a "distro.$tema.$modo"
+    cores; icones; cursor; fundo; barra
+}
+
+case "$1" in
+    --cor)
+        case "$2" in
+            tema) guardar cor "" ;;
+            \#[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]) guardar cor "$2" ;;
+            *) uso ;;
+        esac
+        cores; barra ;;
+    --icones) case "$2" in tema|papirus) guardar icones "$2" ;; *) uso ;; esac; icones ;;
+    --cursor) [ -d "/usr/share/icons/${2:-/x}/cursors" ] || uso; guardar cursor "$2"; cursor ;;
+    --fundo)
+        if [ "$2" = tema ]; then guardar fundo ""
+        elif [ -f "$2" ]; then guardar fundo "$(readlink -f "$2")"
+        else uso; fi
+        fundo ;;
+    --hora)
+        [ "$(ler modo)" = auto ] || exit 0
+        m=$(da_hora); [ "$m" != "$modo" ] || exit 0
+        modo=$m; aplicar ;;
+    *)
+        [ $# -eq 2 ] && [ -d "/usr/share/plasma/look-and-feel/distro.$1.claro" ] || uso
+        case "$2" in claro|escuro) m=$2 ;; auto) m=$(da_hora) ;; *) uso ;; esac
+        [ "$1" = "$tema" ] || guardar fundo ""      # tema novo traz o próprio papel de parede
+        tema=$1; modo=$m; guardar modo "$2"
+        if [ "$2" = auto ]; then a=enable; else a=disable; fi
+        systemctl --user --quiet --now $a distro-modo.timer 2>/dev/null
+        aplicar ;;
+esac
 exit 0

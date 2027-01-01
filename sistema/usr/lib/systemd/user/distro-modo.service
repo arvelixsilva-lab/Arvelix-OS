@@ -1,0 +1,7 @@
+[Unit]
+Description=Troca o tema claro pelo escuro conforme a hora
+After=plasma-plasmashell.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/distro-tema --hora

@@ -24,7 +24,7 @@ Se parar com erro, o motivo está no fim do `build.log`.
 | Nome, versão, site | `distro.conf` |
 | Programas incluídos | `config/package-lists/*.list.chroot` |
 | Logotipo e papéis de parede | `marca/` (`gerar-arte.py` recria tudo) |
-| Fotos reais nos papéis de parede | `marca/fotos/` (veja o `LEIA-ME.txt`) |
+| Fotos reais nos papéis de parede | `marca/fotos/lista.conf` e `marca/fotos/` (veja o `LEIA-ME.txt`) |
 | Barra de tarefas | `modelos/tema/contents/layouts/` |
 | Logotipo e tema padrão (cruzeiro ou arara) | `IDENTIDADE` em `distro.conf` |
 | Temas e cores | `marca/temas.conf` e as funções `tema_*` em `marca/gerar-arte.py` |
@@ -41,7 +41,8 @@ O que está em `sistema/` vai para a raiz do sistema final, dentro dos pacotes a
 | Pacote | Conteúdo |
 |---|---|
 | `arvelix-base` | nome do sistema, padrões do Plasma, inicialização, pontos de restauração |
-| `arvelix-temas` | temas, papéis de parede, cores e logotipo |
+| `arvelix-temas` | temas, desenhos, cores e logotipo |
+| `arvelix-fotos` | fotos do Brasil (Wikimedia Commons), com versão própria |
 | `arvelix-bem-vindo` | app de boas-vindas |
 | `arvelix-grub-btrfs` | pontos de restauração no menu do GRUB |
 
@@ -85,3 +86,17 @@ Os arquivos em `/home` não voltam no tempo. Ponto de restauração não substit
 - Troque `SITE` em `distro.conf`.
 - O GRUB fica na pasta `EFI/debian` de propósito: é onde o carregador assinado para Secure Boot procura.
 - Programas GPL exigem oferecer o código-fonte; os do Debian estão nos repositórios dele. O grub-btrfs 4.14 (GPL-3) vai incluído.
+
+## Conectar à empresa
+
+Em **Bem-vindo > Conectar à empresa** (auxiliar em `sistema/usr/lib/distro/empresa`):
+
+- **Domínio** Active Directory ou Samba, com `adcli` e `sssd`, baixados só na hora de usar. A senha passa pela
+  entrada padrão: não aparece na lista de processos nem é gravada. Se algo falha no meio, tudo é desfeito.
+- **Pastas da rede** na lateral do Dolphin, para todos os usuários (`/etc/distro/pastas-da-rede`).
+- **GLPI**: agente oficial, com versão e SHA-256 fixos no auxiliar. Para atualizar, mude `GLPI_VERSAO` e `GLPI_SHA256`.
+
+## Fotos e licenças
+
+As fotos vêm do Wikimedia Commons, com licenças CC BY e CC BY-SA, e são conferidas pelo SHA-1 na construção.
+Os créditos vão em `/usr/share/doc/arvelix-fotos/CREDITOS.txt` e têm de acompanhar qualquer cópia do sistema.

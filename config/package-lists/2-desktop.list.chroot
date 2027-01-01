@@ -3,7 +3,7 @@ plasma-desktop plasma-workspace sddm sddm-theme-breeze kde-config-sddm
 plasma-nm plasma-pa powerdevil bluedevil kscreen kinfocenter systemsettings
 plasma-systemmonitor plasma-firewall firewalld plasma-widgets-addons plasma-browser-integration
 xdg-desktop-portal-kde xdg-desktop-portal-gtk polkit-kde-agent-1 kde-config-screenlocker
-breeze-gtk-theme kde-config-gtk-style kde-config-updates libpam-kwallet5 kwalletmanager xwayland
+papirus-icon-theme bibata-cursor-theme breeze-gtk-theme kde-config-gtk-style kde-config-updates libpam-kwallet5 kwalletmanager xwayland
 # Loja de aplicativos
 plasma-discover plasma-discover-backend-flatpak plasma-discover-backend-fwupd packagekit flatpak
 # Som

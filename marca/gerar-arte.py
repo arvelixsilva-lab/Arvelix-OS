@@ -207,8 +207,59 @@ def tema_calcadao(noite):
         b.append(f'<path d="M{up} L{dn}Z" fill="{v if i == 7 else a if i == 9 else t[i % 3]}"/>')
     return svg(W, H, "".join(b))
 
+def tema_circuito(noite):
+    rnd = random.Random(21)
+    if noite: c, tr, tr2, no, acc = ["#04141a", "#06242b", "#083238"], "#0f5a5e", "#1b8f8b", "#7fe3d6", "#ffc931"
+    else:     c, tr, tr2, no, acc = ["#eef6f5", "#dfeeec", "#cfe5e2"], "#a9cfcb", "#4f9f9b", "#0b6b6b", "#e39a00"
+    b = [ceu(c)]
+    passo, livre = 60, set()
+    for k in range(150):
+        x, y = rnd.randrange(0, W//passo+1), rnd.randrange(0, H//passo+1)
+        dx, dy = rnd.choice([(1, 0), (-1, 0), (0, 1), (0, -1)])
+        pts = [(x, y)]
+        for _ in range(rnd.randrange(3, 7)):
+            n = rnd.randrange(2, 9)
+            for _ in range(n):
+                x, y = x+dx, y+dy
+                if (x, y) in livre: break
+                livre.add((x, y)); pts.append((x, y))
+            else:
+                if dx and dy: dx, dy = rnd.choice([(dx, 0), (0, dy)])      # trilha em 45 graus e de volta à reta
+                elif dx: dy = rnd.choice([-1, 1])
+                else: dx = rnd.choice([-1, 1])
+                continue
+            break
+        if len(pts) < 5: continue
+        cor, lg = (tr2, 9) if k % 5 == 0 else (tr, 7)
+        b.append(f'<path d="M{" L".join(f"{px*passo},{py*passo}" for px, py in pts)}" fill="none" stroke="{cor}" stroke-width="{lg}" stroke-linejoin="round" stroke-linecap="round"/>')
+        for px, py in (pts[0], pts[-1]):
+            b.append(f'<circle cx="{px*passo}" cy="{py*passo}" r="17" fill="{c[1]}" stroke="{acc if k % 16 == 0 else no if k % 5 == 0 else tr2}" stroke-width="8"/>')
+    return svg(W, H, "".join(b))
+
+def tema_aurora(noite):
+    if noite: base, m = ["#0b0a24", "#171040", "#0c1a3a"], [("#5b2fd0", .75), ("#0fa3a3", .6), ("#c2368f", .55), ("#1c49d8", .7)]
+    else:     base, m = ["#f3efff", "#e7ecff", "#fdf0f4"], [("#b49bff", .8), ("#8fe3dc", .8), ("#ffb3d1", .8), ("#9dbdff", .85)]
+    pos = [(700, 500, 1500), (3000, 350, 1300), (3250, 1850, 1500), (1150, 1900, 1400)]
+    d = "".join(f'<radialGradient id="m{i}"><stop offset="0" stop-color="{c}" stop-opacity="{o}"/><stop offset=".55" stop-color="{c}" stop-opacity="{o*.35:.2f}"/><stop offset="1" stop-color="{c}" stop-opacity="0"/></radialGradient>' for i, (c, o) in enumerate(m))
+    b = [ceu(base), f"<defs>{d}</defs>"] + [f'<circle cx="{x}" cy="{y}" r="{r}" fill="url(#m{i})"/>' for i, (x, y, r) in enumerate(pos)]
+    brilho = "#ffffff"
+    for i in range(7):
+        y = 760 + i*120; a = 190 - i*16
+        pts = " ".join(f"{x},{y + a*math.sin(x/W*6.28*1.1 + i*.34) + a*.4*math.sin(x/W*6.28*2.3 + i*.5):.0f}" for x in range(-40, W+41, 40))
+        b.append(f'<polyline points="{pts}" fill="none" stroke="{brilho}" stroke-width="5" opacity="{(.34 if noite else .75) - i*.035:.2f}"/>')
+    return svg(W, H, "".join(b))
+
+def tema_grafite(noite):
+    if noite: c, f = ["#15181d", "#1e232a", "#14171c"], ["#262c35", "#2d343f", "#343d4a"]
+    else:     c, f = ["#eceff3", "#e2e6ec", "#d8dde5"], ["#d5dbe4", "#c9d1dc", "#bcc6d4"]
+    b = [ceu(c)]
+    for i, (desl, cor) in enumerate(((1500, f[0]), (2150, f[1]), (2800, f[2]))):
+        b.append(f'<path d="M{desl},{H} L{desl+1250},0 L{W},0 L{W},{H}Z" fill="{cor}"/>')
+    return svg(W, H, "".join(b))
+
 TEMAS = {"arara": tema_arara, "litoral": tema_litoral, "chapada": tema_chapada,
-         "amazonia": tema_amazonia, "cruzeiro": tema_cruzeiro, "calcadao": tema_calcadao}
+         "amazonia": tema_amazonia, "cruzeiro": tema_cruzeiro, "calcadao": tema_calcadao,
+         "circuito": tema_circuito, "aurora": tema_aurora, "grafite": tema_grafite}
 
 if __name__ == "__main__":
     (AQUI/"logos").mkdir(exist_ok=True)

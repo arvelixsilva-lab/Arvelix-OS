@@ -21,3 +21,4 @@
 # nunca enviar a chave privada
 *PRIVADA*
 *.key
+/marca/fotos/baixadas/

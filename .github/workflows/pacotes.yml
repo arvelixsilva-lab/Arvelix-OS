@@ -24,14 +24,18 @@ jobs:
       - name: Ferramentas
         run: |
           apt-get update -qq
-          apt-get install -y -qq git ca-certificates imagemagick librsvg2-bin shellcheck python3 python3-yaml apt-utils >/dev/null
+          apt-get install -y -qq git ca-certificates imagemagick librsvg2-bin wget shellcheck python3 python3-yaml apt-utils >/dev/null
       - uses: actions/checkout@v7
       - name: Conferir os scripts
         run: |
           git config --global --add safe.directory "$PWD"
-          shellcheck -S warning -e SC2044,SC2054 construir.sh montar-arquivos.sh auto/* config/hooks/normal/* pacotes/*.sh pacotes/*/p*inst pacotes/*/postrm
+          shellcheck -S warning -e SC2044,SC2054 construir.sh montar-arquivos.sh auto/* config/hooks/normal/* marca/fotos/*.sh sistema/usr/bin/distro-tema sistema/usr/bin/distro-janelas sistema/usr/bin/distro-barra pacotes/*.sh pacotes/*/p*inst pacotes/*/postrm
           python3 -m py_compile sistema/usr/bin/distro-bem-vindo sistema/usr/lib/distro/empresa sistema/usr/lib/distro/pastas-da-rede
           for f in sistema/etc/calamares/settings.conf sistema/etc/calamares/modules/*.conf; do python3 -c "import sys,yaml; yaml.safe_load(open(sys.argv[1]))" "$f"; done
+      - uses: actions/cache@v5
+        with:
+          path: marca/fotos/baixadas
+          key: fotos-${{ hashFiles('marca/fotos/lista.conf') }}
       - name: Montar os pacotes
         run: |
           . ./distro.conf
@@ -43,6 +47,13 @@ jobs:
           . /etc/os-release; echo "$PRETTY_NAME, build $BUILD_ID"; [ "$NAME" = "$(. ./distro.conf; echo "$NOME")" ]
           test -f /usr/share/plymouth/themes/distro/watermark.png
           dpkg --audit
+          # o que "Conectar à empresa" e a aparência pedem existe no Debian 13?
+          apt-get install -s -qq adcli sssd-ad sssd-tools libnss-sss libpam-sss krb5-user libsasl2-modules-gssapi-mit papirus-icon-theme bibata-cursor-theme >/dev/null
+          eval "$(sed -n 's/^GLPI_\(VERSAO\|SHA256\) = /\1=/p' sistema/usr/lib/distro/empresa)"
+          wget -q -O /tmp/glpi.deb "https://github.com/glpi-project/glpi-agent/releases/download/$VERSAO/glpi-agent_$VERSAO-1_all.deb"
+          echo "$SHA256  /tmp/glpi.deb" | sha256sum -c
+          apt-get install -s -qq /tmp/glpi.deb >/dev/null
+          du -sh /usr/share/wallpapers; identify /usr/share/wallpapers/distro-lencois-claro/contents/images/*
           apt-get install -y -qq --reinstall base-files >/dev/null; . /etc/os-release; [ "$ID_LIKE" = debian ]   # o nome resiste à atualização do Debian
           apt-get purge -y -qq arvelix-base >/dev/null; grep '^NAME="Debian' /etc/os-release
       - uses: actions/upload-artifact@v7
