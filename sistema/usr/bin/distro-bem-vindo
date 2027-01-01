@@ -14,7 +14,7 @@ from pathlib import Path
 from PyQt6.QtCore import QPoint, QProcess, QProcessEnvironment, QRect, QSize, Qt, QTimer, QUrl
 from PyQt6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPalette, QPixmap
 from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
-from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QColorDialog, QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
+from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QColorDialog, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
                              QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
                              QScrollArea, QSizePolicy, QStackedWidget, QTabBar, QToolButton, QVBoxLayout, QWidget)
 
@@ -432,7 +432,9 @@ class Janela(QWidget):
             self.pagina("manutencao", "Drivers e segurança", "security-high", self.pg_manutencao())
             self.pagina("windows", "Programas do Windows", "application-x-ms-dos-executable", self.pg_windows(exe))
             self.pagina("empresa", "Conectar à empresa", "network-workgroup", *self.pg_empresa())
+            self.pagina("ajuda", "Ajuda", "help-about", self.pg_ajuda())
         self.menu.currentRowChanged.connect(self.paginas.setCurrentIndex)
+        self.menu.currentRowChanged.connect(self.abriu_pagina)
         self.ir("windows" if exe is not None and not PENDRIVE else pagina if pagina in self.indice else "inicio")
         QTimer.singleShot(300, self.ver_situacao)
 
@@ -575,7 +577,7 @@ class Janela(QWidget):
                      ("edit-undo", "Voltar no tempo", "Desfaça uma mudança que deu errado", lambda: disparar("timeshift-launcher")),
                      ("security-high", "Drivers e segurança", "Placa de vídeo, backup e rede", lambda: self.ir("manutencao")),
                      ("internet-web-browser", "Sites como apps", "WhatsApp, Gov.br ou o que você quiser", lambda: self.ir("sites")),
-                     ("network-workgroup", "Conectar à empresa", "Domínio, pastas da rede e GLPI", lambda: self.ir("empresa"))]
+                     ("help-about", "Algo não funciona?", "Teste internet, som e impressora", lambda: self.ir("ajuda"))]
         for i, x in enumerate(itens):
             grade.addWidget(self.acao(*x), i // 3, i % 3)
         for i in range(3):
@@ -1577,6 +1579,169 @@ class Janela(QWidget):
         self.t_emp.rodar(texto, ["pkexec", "/usr/lib/distro/empresa", acao], fim, json.dumps(dados))
 
 
+    # ------------------------------------------------------------------ Ajuda
+    SINAIS = {"ok": ("✓", "#2f9e6e", "certo"), "aviso": ("!", "#c98a12", "atenção"), "erro": ("✕", "#d14b57", "problema"),
+              "info": ("?", "#5f759f", "não testado"), "espera": ("…", "#3b5280", "testando")}
+    TESTES = (("internet", "Internet"), ("som", "Som"), ("impressora", "Impressora"), ("disco", "Espaço em disco"),
+              ("memoria", "Memória"), ("relogio", "Data e hora"), ("sistema", "Sistema"))
+
+    def pg_ajuda(self):
+        w, v = self.folha()
+        v.addWidget(titulo("Ajuda", "A Central testa o computador e diz o que fazer. Nada é enviado para ninguém."))
+        h = QHBoxLayout()
+        self.b_testar = QPushButton(QIcon.fromTheme("view-refresh"), "Testar de novo")
+        self.b_testar.setObjectName("principal")
+        self.b_testar.clicked.connect(self.testar)
+        self.resumo = QLabel("")
+        h.addWidget(self.b_testar)
+        h.addSpacing(8)
+        h.addWidget(self.resumo, 1)
+        v.addLayout(h)
+        self.l_teste = {}
+        for ident, nome in self.TESTES:
+            q = QFrame()
+            q.setObjectName("cartao")
+            g = QHBoxLayout(q)
+            g.setContentsMargins(14, 12, 14, 12)
+            g.setSpacing(14)
+            sinal = QLabel()
+            sinal.setFixedSize(30, 30)
+            sinal.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            texto = QLabel()
+            texto.setWordWrap(True)
+            b = QPushButton()
+            b.setMinimumWidth(140)
+            b.hide()
+            g.addWidget(sinal)
+            g.addWidget(texto, 1)
+            g.addWidget(b)
+            v.addWidget(q)
+            self.l_teste[ident] = (sinal, texto, b, nome)
+        v.addSpacing(8)
+        self.linha(v, "document-edit", "Relatório para o suporte", "Junta testes, peças, drivers e erros num texto. Nomes, endereços de rede e números de série são trocados por "
+                   "etiquetas. Você lê antes de mandar.", "Gerar relatório", self.relatorio)
+        self.linha(v, "krdc", "Deixar alguém ajudar à distância", "Instale o RustDesk ou o AnyDesk e passe o código só para quem você conhece. Desconfie de quem liga pedindo isso: nenhum banco pede.",
+                   "Ver programas", lambda: (self.ir("programas"), self.busca.setText("acesso remoto")))
+        v.addStretch()
+        self.p_teste = None
+        return w
+
+    def abriu_pagina(self, i):
+        if i == self.indice.get("ajuda") and self.p_teste is None:
+            self.testar()
+
+    def por_teste(self, ident, estado, texto="", acao=None, rotulo=None):
+        sinal, t, b, nome = self.l_teste[ident]
+        marca, cor, fala = self.SINAIS[estado]
+        sinal.setText(marca)
+        sinal.setAccessibleName(fala)
+        sinal.setStyleSheet(f"background:{cor};color:white;border-radius:15px;font-weight:bold;font-size:15px")
+        t.setText(f"<b>{nome}</b><br>{html.escape(texto)}")
+        b.setVisible(bool(acao))
+        if acao:
+            b.setText(rotulo)
+            b.setAccessibleName(f"{rotulo}: {nome}")
+            b.setEnabled(True)
+            try:
+                b.clicked.disconnect()
+            except TypeError:
+                pass
+            b.clicked.connect(lambda _=False: self.agir(acao, b))
+
+    def testar(self):
+        self.b_testar.setEnabled(False)
+        self.resumo.setText("Testando… leva alguns segundos.")
+        for ident, _ in self.TESTES:
+            self.por_teste(ident, "espera", "Testando…")
+        self.p_teste = p = QProcess(self)
+        self.sobra, self.conta = b"", {}
+
+        def ler():
+            *linhas, self.sobra = (self.sobra + bytes(p.readAllStandardOutput())).split(b"\n")
+            for x in linhas:
+                try:
+                    t = json.loads(x)
+                except ValueError:
+                    continue
+                if t.get("id") in self.l_teste:
+                    self.conta[t["id"]] = t["estado"]
+                    self.por_teste(t["id"], t["estado"], t["texto"], t["acao"], t["rotulo"])
+
+        def fim(*_):
+            ler()
+            for ident, _ in self.TESTES:
+                if ident not in self.conta:
+                    self.por_teste(ident, "info", "O teste não terminou.")
+            n = sum(e in ("erro", "aviso") for e in self.conta.values())
+            self.resumo.setText("Tudo certo por aqui." if not n else f"{n} ponto{'s' if n > 1 else ''} para olhar.")
+            self.b_testar.setEnabled(True)
+
+        p.readyReadStandardOutput.connect(ler)
+        p.finished.connect(fim)
+        p.errorOccurred.connect(lambda e: fim() if e == QProcess.ProcessError.FailedToStart else None)
+        p.start("distro-ajuda", ["testar"])
+
+    def agir(self, acao, b):
+        if acao.startswith("abrir:"):
+            disparar(*acao[6:].split())
+            return
+        b.setEnabled(False)
+        b.setText("Aguarde…")
+        p = QProcess(self)
+        p.finished.connect(lambda *_: self.testar() if acao != "som-teste" else (b.setText("Tocar de novo"), b.setEnabled(True)))
+        p.start("distro-ajuda", ["consertar", acao])
+
+    def relatorio(self):
+        d = QDialog(self)
+        d.setWindowTitle("Relatório para o suporte")
+        d.resize(760, 560)
+        v = QVBoxLayout(d)
+        v.setContentsMargins(20, 18, 20, 16)
+        v.setSpacing(10)
+        v.addWidget(fraco("Leia antes de mandar. Se ainda houver algo que você não quer mostrar, apague aqui mesmo."))
+        t = QPlainTextEdit("Gerando…")
+        t.setAccessibleName("Relatório")
+        f = t.font()
+        f.setFamily("Hack")
+        t.setFont(f)
+        t.setReadOnly(True)
+        v.addWidget(t, 1)
+        h = QHBoxLayout()
+        copiar, salvar, fechar = QPushButton("Copiar"), QPushButton("Salvar em arquivo…"), QPushButton("Fechar")
+        copiar.setObjectName("principal")
+        aviso = fraco("")
+        for b in (copiar, salvar):
+            b.setEnabled(False)
+            h.addWidget(b)
+        h.addWidget(aviso, 1)
+        h.addWidget(fechar)
+        v.addLayout(h)
+        fechar.clicked.connect(d.accept)
+        copiar.clicked.connect(lambda: (QApplication.clipboard().setText(t.toPlainText()), aviso.setText("Copiado. Cole no e-mail ou na conversa com o suporte.")))
+
+        def gravar():
+            r = subprocess.run(["xdg-user-dir", "DOCUMENTS"], capture_output=True, text=True)
+            arq, _ = QFileDialog.getSaveFileName(d, "Salvar relatório", str(Path(r.stdout.strip() or Path.home()) / time.strftime("relatorio-arvelix-%Y-%m-%d.txt")), "Texto (*.txt)")
+            if arq:
+                try:
+                    Path(arq).write_text(t.toPlainText())
+                    aviso.setText("Salvo.")
+                except OSError as e:
+                    aviso.setText(f"Não deu para salvar: {e.strerror}.")
+        salvar.clicked.connect(gravar)
+        p = QProcess(d)
+
+        def fim(codigo, _=None):
+            s = bytes(p.readAllStandardOutput()).decode("utf-8", "replace")
+            t.setPlainText(s if s and not codigo else "Não deu para gerar o relatório.")
+            t.setReadOnly(False)
+            for b in (copiar, salvar):
+                b.setEnabled(bool(s) and not codigo)
+        p.finished.connect(fim)
+        p.start("distro-ajuda", ["relatorio"])
+        d.exec()
+
+
 def icone_no_pendrive():
     """Na sessão do pendrive, coloca o ícone Instalar na área de trabalho."""
     r = subprocess.run(["xdg-user-dir", "DESKTOP"], capture_output=True, text=True)
@@ -1614,7 +1779,7 @@ def main():
         exe = resto[0] if resto else ""
     if primeira and not PENDRIVE:
         Janela.lembrar(False)   # abre sozinho só na primeira vez
-    j = Janela(exe, next((a[2:] for a in arg if a in ("--empresa", "--programas", "--sites", "--aparencia", "--manutencao")), "inicio"))
+    j = Janela(exe, next((a[2:] for a in arg if a in ("--empresa", "--programas", "--sites", "--aparencia", "--manutencao", "--ajuda")), "inicio"))
     j.show()
     return app.exec()
 
