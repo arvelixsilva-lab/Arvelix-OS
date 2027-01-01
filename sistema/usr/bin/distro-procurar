@@ -1,0 +1,173 @@
+#!/usr/bin/python3
+"""Procura programas no Flathub e no repositório do Debian, tudo neste computador: nada do que se digita sai daqui.
+
+distro-procurar TERMO            programas com janela, em JSON
+distro-procurar --tecnicos TERMO pacotes do Debian pelo nome, em JSON
+distro-procurar --atualizar      refaz o índice
+"""
+import glob
+import gzip
+import json
+import os
+import re
+import subprocess
+import sys
+import unicodedata
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "central-arvelix" / "indice.json"
+FLATHUB = "/var/lib/flatpak/appstream/flathub/x86_64/active/appstream.xml.gz"
+DEBIAN = "/var/lib/apt/lists/*_dep11_Components-*.yml.gz"
+FORMATO = 1
+LANG = "{http://www.w3.org/XML/1998/namespace}lang"
+PACOTE = re.compile(r"[a-z0-9][a-z0-9+.-]*[a-z0-9+]")
+
+
+def simples(t):
+    return "".join(c for c in unicodedata.normalize("NFD", (t or "").lower()) if not unicodedata.combining(c))
+
+
+def fontes():
+    return [FLATHUB] * os.path.exists(FLATHUB) + sorted(glob.glob(DEBIAN))
+
+
+def marca():
+    return [FORMATO] + [[f, os.path.realpath(f), int(os.stat(f).st_mtime), os.stat(f).st_size] for f in fontes()]
+
+
+def ler_flathub():
+    saida = {}
+    with gzip.open(FLATHUB) as arq:
+        for _, e in ET.iterparse(arq):
+            if e.tag != "component":
+                continue
+            pacote = next((b.text or "" for b in e.findall("bundle") if b.get("type") == "flatpak"), "")
+            if e.get("type") in ("desktop-application", "desktop", "console-application") and pacote.startswith("app/"):
+                def texto(tag):
+                    por = {n.get(LANG, ""): n.text or "" for n in e.findall(tag)}
+                    return por.get("pt-BR") or por.get("pt_BR") or por.get("", "")
+                ident = pacote.split("/")[1]
+                saida[ident] = {"id": ident, "nome": texto("name"), "original": e.findtext("name") or "", "desc": texto("summary"),
+                                "chaves": " ".join(k.text or "" for k in e.iter("keyword")), "origem": "flathub",
+                                "verificado": any(v.get("key") == "flathub::verification::verified" and v.text == "true" for v in e.iter("value"))}
+            e.clear()
+    return list(saida.values())
+
+
+def ler_debian():
+    import yaml
+    leitor = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    uteis = re.compile(r"^(?:Package|Name|Summary|Keywords|Icon|Launchable|ID):.*(?:\n[ -].*)*", re.M)
+    saida = {}
+    for arq in sorted(glob.glob(DEBIAN)):
+        # só os campos usados: ler a descrição inteira em todas as línguas demoraria dez vezes mais
+        with gzip.open(arq, "rt", encoding="utf-8", errors="replace") as f:
+            for doc in re.split(r"^---$", f.read(), flags=re.M)[1:]:
+                if not re.search(r"^Type: (desktop-application|console-application)$", doc, re.M):
+                    continue
+                try:
+                    d = yaml.load("\n".join(uteis.findall(doc)), leitor)
+                    nome, desc, pacote = d["Name"], d.get("Summary") or {}, str(d["Package"])
+                except (yaml.YAMLError, KeyError, TypeError):
+                    continue
+                if not PACOTE.fullmatch(pacote):
+                    continue
+                figura = ((d.get("Icon") or {}).get("cached") or [{}])[0].get("name", "")
+                abrir = ((d.get("Launchable") or {}).get("desktop-id") or [""])[0]
+                chaves = d.get("Keywords") or {}
+                # um pacote pode trazer vários programas; fica uma entrada para cada
+                saida[d["ID"]] = {"id": "deb:" + pacote, "nome": nome.get("pt_BR") or nome.get("pt-BR") or nome.get("C", pacote), "original": nome.get("C", ""),
+                                  "desc": desc.get("pt_BR") or desc.get("pt-BR") or desc.get("C", ""),
+                                  "chaves": " ".join(map(str, (chaves.get("C") or []) + (chaves.get("pt_BR") or chaves.get("pt-BR") or []))),
+                                  "origem": "debian", "figura": figura, "abrir": abrir}
+    return list(saida.values())
+
+
+def indice(refazer=False):
+    agora = marca()
+    if not refazer:
+        try:
+            d = json.loads(CACHE.read_text())
+            if d["marca"] == agora:
+                return d
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    itens = []
+    for existe, ler in ((os.path.exists(FLATHUB), ler_flathub), (bool(glob.glob(DEBIAN)), ler_debian)):
+        try:
+            itens += ler() if existe else []
+        except (OSError, EOFError, ET.ParseError) as erro:
+            print(erro, file=sys.stderr)
+    d = {"marca": agora, "itens": itens}
+    try:
+        CACHE.parent.mkdir(parents=True, exist_ok=True)
+        novo = CACHE.with_suffix(f".{os.getpid()}")
+        novo.write_text(json.dumps(d, ensure_ascii=False))
+        novo.replace(CACHE)
+    except OSError:
+        pass
+    return d
+
+
+def nota(x, termo, palavras):
+    """Quanto maior, mais perto do que foi digitado; 0 é fora."""
+    nomes = [simples(x["nome"]), simples(x["original"])]
+    resto = simples(" ".join((x["id"], x["desc"], x["chaves"])))
+    if not all(any(p in n for n in nomes) or re.search(r"\b" + re.escape(p), resto) for p in palavras):
+        return 0
+    if termo in nomes:
+        return 5
+    if any(n.startswith(termo) for n in nomes):
+        return 4
+    if any(re.search(r"\b" + re.escape(termo), n) for n in nomes):
+        return 3
+    return 2 if all(any(p in n for n in nomes) for p in palavras) else 1
+
+
+def procurar(termo, limite=10):
+    termo = simples(termo).strip()
+    d = indice()
+    achados = {"flathub": [], "debian": []}
+    if termo:
+        for x in d["itens"]:
+            n = nota(x, termo, termo.split())
+            if n:
+                achados[x["origem"]].append((-n, not x.get("verificado", False), len(x["nome"]), x["nome"], x["id"], x))
+    saida = {"faltam": [n for n, tem in (("flathub", os.path.exists(FLATHUB)), ("debian", glob.glob(DEBIAN))) if not tem]}
+    for origem, lista in achados.items():
+        vistos, saida[origem] = set(), []
+        for *_, x in sorted(lista, key=lambda t: t[:5]):
+            if x["id"] in vistos or len(vistos) == limite:
+                continue
+            vistos.add(x["id"])
+            x = {k: v for k, v in x.items() if k not in ("chaves", "original")}
+            if x.get("figura"):
+                x["figura"] = next(iter(glob.glob("/var/lib/swcatalog/icons/*/64x64/" + glob.escape(os.path.basename(x["figura"])))), "")
+            saida[origem].append(x)
+    return saida
+
+
+def tecnicos(termo, limite=20):
+    termo = re.sub(r"[^a-z0-9+.-]", "", simples(termo).replace(" ", "-")).strip("-")
+    if len(termo) < 2:
+        return {"debian": []}
+    r = subprocess.run(["apt-cache", "search", "--names-only", "--", re.escape(termo)], capture_output=True, text=True, timeout=30,
+                       env={**os.environ, "LC_ALL": "C.UTF-8"})
+    linhas = [x.split(" - ", 1) for x in r.stdout.splitlines() if " - " in x]
+    fora = re.compile(r"-(dbg|dbgsym|doc|dev|data|common|l10n-.*)$")
+    linhas = [x for x in linhas if PACOTE.fullmatch(x[0]) and (not fora.search(x[0]) or x[0] == termo)]
+    linhas.sort(key=lambda x: (x[0] != termo, not x[0].startswith(termo), len(x[0]), x[0]))
+    return {"debian": [{"id": "deb:" + p, "nome": p, "desc": d, "origem": "debian"} for p, d in linhas[:limite]]}
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if a == ["--atualizar"]:
+        print(len(indice(True)["itens"]))
+    elif len(a) == 2 and a[0] == "--tecnicos":
+        print(json.dumps(tecnicos(a[1]), ensure_ascii=False))
+    elif len(a) == 1:
+        print(json.dumps(procurar(a[0]), ensure_ascii=False))
+    else:
+        sys.exit(__doc__)

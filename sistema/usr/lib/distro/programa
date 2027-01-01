@@ -1,0 +1,39 @@
+#!/bin/bash
+# Roda como administrador (pkexec), chamado pela Central: programa instalar|remover PACOTE
+# Instala só o que existe nos repositórios configurados, e nunca aceita que outro programa seja removido junto.
+set -u
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 PATH=/usr/sbin:/usr/bin:/sbin:/bin
+LISTA=/var/lib/distro/programas-debian
+acao=${1:-}; p=${2:-}
+[[ $# = 2 && $p =~ ^[a-z0-9][a-z0-9+.-]*[a-z0-9+]$ ]] || { echo "Pedido inválido."; exit 2; }
+APT=(apt-get -y -o DPkg::Lock::Timeout=180 -o Dpkg::Options::=--force-confold)
+tem() { [ "$(dpkg-query -W -f '${db:Status-Status}' "$p" 2>/dev/null)" = installed ]; }
+ensaio() { apt-get -s "$@" 2>&1; }
+
+case "$acao" in
+listas) apt-get -o DPkg::Lock::Timeout=180 update; exit ;;
+instalar)
+    echo "» Atualizando a lista do Debian…"
+    apt-get -o DPkg::Lock::Timeout=180 update || echo "Aviso: não consegui atualizar a lista; sigo com a que já está aqui."
+    apt-cache show --no-all-versions "$p" >/dev/null 2>&1 || { echo "O pacote $p não existe no repositório."; exit 3; }
+    ! tem || { echo "$p já está instalado."; exit 0; }
+    plano=$(ensaio install "$p") || { echo "$plano" | tail -5; echo "O Debian não consegue instalar $p agora."; exit 4; }
+    sai=$(awk '/^Remv /{print $2}' <<< "$plano" | paste -sd' ')
+    [ -z "$sai" ] || { echo "Para instalar $p, o Debian teria de remover: $sai. Não mexi em nada."; exit 5; }
+    echo "» Instalando $p…"
+    "${APT[@]}" --no-remove install "$p" || { echo "A instalação de $p não terminou."; exit 6; }
+    mkdir -p "${LISTA%/*}"; grep -qxF "$p" "$LISTA" 2>/dev/null || echo "$p" >> "$LISTA"; chmod 644 "$LISTA"
+    ;;
+remover)
+    # só sai por aqui o que entrou por aqui: as peças do sistema ficam fora do alcance
+    grep -qxF "$p" "$LISTA" 2>/dev/null || { echo "$p não foi instalado pela Central. Use a loja para remover."; exit 7; }
+    if tem; then
+        sai=$(ensaio remove "$p" | awk -v p="$p" '/^Remv /&&$2!=p{print $2}' | paste -sd' ')
+        [ -z "$sai" ] || { echo "Outros programas dependem de $p: $sai. Não mexi em nada."; exit 5; }
+        echo "» Removendo $p…"
+        "${APT[@]}" remove "$p" || { echo "A remoção de $p não terminou."; exit 6; }
+    fi
+    sed -i "/^${p//./\\.}\$/d" "$LISTA"
+    ;;
+*) echo "Pedido inválido."; exit 2 ;;
+esac

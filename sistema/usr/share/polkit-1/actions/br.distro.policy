@@ -13,6 +13,12 @@
     <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/distro/compartilhar</annotate>
   </action>
+  <action id="br.distro.programa">
+    <description>Instalar ou remover um programa do Debian</description>
+    <message>Digite sua senha para mudar os programas do computador</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/distro/programa</annotate>
+  </action>
   <action id="br.distro.empresa">
     <description>Conectar o computador à empresa</description>
     <message>Digite a senha de um administrador deste computador para mudar a conexão com a empresa</message>

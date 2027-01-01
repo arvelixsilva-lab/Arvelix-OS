@@ -12,7 +12,7 @@ import time
 import unicodedata
 from pathlib import Path
 
-from PyQt6.QtCore import QPoint, QProcess, QProcessEnvironment, QRect, QSize, Qt, QTimer, QUrl
+from PyQt6.QtCore import QPoint, QPointF, QProcess, QProcessEnvironment, QRect, QSize, Qt, QTimer, QUrl
 from PyQt6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPalette, QPixmap
 from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
@@ -146,14 +146,18 @@ class Icones:
     rede = None
 
     @classmethod
-    def por(cls, rotulo, ident, nome, lado=48):
-        for arq in (Path("/usr/share/icons/Papirus/64x64/apps", ident + ".svg"),
+    def por(cls, rotulo, ident, nome, lado=48, arquivo=""):
+        deb = ident.startswith("deb:")
+        for arq in (Path(arquivo or "/nao-tem"), Path("/usr/share/icons/Papirus/64x64/apps", ident + ".svg"),
                     Path("/var/lib/flatpak/appstream/flathub/x86_64/active/icons/128x128", ident + ".png"),
                     cls.pasta / (ident + ".png")):
             if arq.exists():
                 rotulo.setPixmap(QIcon(str(arq)).pixmap(lado, lado))
                 return
-        rotulo.setPixmap(cls.letra(nome, lado))
+        tema = QIcon.fromTheme(ident[4:]) if deb else QIcon()
+        rotulo.setPixmap(cls.letra(nome, lado) if tema.isNull() else tema.pixmap(lado, lado))
+        if deb:
+            return
         cls.rede = cls.rede or QNetworkAccessManager()
         pedido = QNetworkRequest(QUrl(f"https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/{ident}.png"))
         pedido.setTransferTimeout(15000)
@@ -306,8 +310,11 @@ def disparar(*cmd):
 
 
 def miniatura(caminho, w=250, h=140, raio=10):
+    # desenha no tamanho real da tela: em 125% ou 150% a miniatura não fica esticada
+    e = max(1.0, QApplication.instance().devicePixelRatio())
     orig = QPixmap(caminho)
-    saida = QPixmap(w, h)
+    saida = QPixmap(round(w * e), round(h * e))
+    saida.setDevicePixelRatio(e)
     saida.fill(Qt.GlobalColor.transparent)
     p = QPainter(saida)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -315,8 +322,9 @@ def miniatura(caminho, w=250, h=140, raio=10):
     forma.addRoundedRect(0, 0, w, h, raio, raio)
     p.setClipPath(forma)
     if not orig.isNull():
-        orig = orig.scaled(w, h, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
-        p.drawPixmap((w - orig.width()) // 2, (h - orig.height()) // 2, orig)
+        orig = orig.scaled(saida.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+        orig.setDevicePixelRatio(e)
+        p.drawPixmap(QPointF((w - orig.width() / e) / 2, (h - orig.height() / e) / 2), orig)
     p.end()
     return QIcon(saida)
 
@@ -480,6 +488,7 @@ class Janela(QWidget):
 
         self.programas = ler_programas()
         self.fila, self.agora, self.vitrine = [], None, {}
+        self.nomes, self.abrir_deb, self.achados, self.p_busca = {}, {}, [], None
         self.instalados_ = set() if PENDRIVE else self.instalados()
         self.indice = {}
         self.pagina("inicio", "Início", "go-home", self.pg_inicio())
@@ -1049,12 +1058,27 @@ class Janela(QWidget):
     def instalados():
         try:
             r = subprocess.run(["flatpak", "list", "--app", "--columns=application"], capture_output=True, text=True, timeout=10)
-            return set(r.stdout.split())
+            tem = set(r.stdout.split())
         except (OSError, subprocess.TimeoutExpired):
-            return set()
+            tem = set()
+        try:
+            r = subprocess.run(["dpkg-query", "-W", "-f", "${db:Status-Status} ${Package}\n"], capture_output=True, text=True, timeout=10)
+            tem |= {"deb:" + x[10:] for x in r.stdout.splitlines() if x.startswith("installed ")}
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return tem
 
-    def cartao_programa(self, prog):
+    @staticmethod
+    def da_central(ident):
+        """Programa do Debian que entrou pela Central: só esses ela remove."""
+        try:
+            return ident[4:] in Path("/var/lib/distro/programas-debian").read_text().split()
+        except OSError:
+            return False
+
+    def cartao_programa(self, prog, arquivo=""):
         ident, nome, desc = prog[:3]
+        self.nomes[ident] = nome
         q = QFrame()
         q.setObjectName("cartao")
         q.setMinimumHeight(84)
@@ -1064,7 +1088,7 @@ class Janela(QWidget):
         h.setSpacing(12)
         i = QLabel()
         i.setFixedSize(48, 48)
-        Icones.por(i, ident, nome)
+        Icones.por(i, ident, nome, arquivo=arquivo)
         c = QVBoxLayout()
         c.setSpacing(2)
         c.addStretch()
@@ -1096,19 +1120,25 @@ class Janela(QWidget):
             espera = any(i == ident for i, _ in self.fila)
             fazendo = self.agora == ident
             b.setText("Aguarde…" if fazendo else "Na fila" if espera else "Abrir" if tem else "Instalar")
-            b.setEnabled(not fazendo and not espera)
+            deb = ident.startswith("deb:")
+            if tem and deb and not self.abrir_deb.get(ident) and not fazendo and not espera:
+                b.setText("Instalado")
+            b.setEnabled(not fazendo and not espera and b.text() != "Instalado")
             b.setAccessibleName(f"{b.text()}: {nome}")
             b.setObjectName("" if tem else "principal")
             b.style().unpolish(b)
             b.style().polish(b)
-            mais.setVisible(tem and not fazendo and not espera)
+            mais.setVisible(tem and not fazendo and not espera and (not deb or self.da_central(ident)))
 
     def nome_de(self, ident):
-        return next((x[1] for x in self.programas if x[0] == ident), ident)
+        return self.nomes.get(ident, ident.removeprefix("deb:"))
 
     def clicar_programa(self, ident):
         if ident in self.instalados_:
-            disparar("flatpak", "run", ident)
+            if ident.startswith("deb:"):
+                disparar("kioclient", "exec", "/usr/share/applications/" + self.abrir_deb[ident])
+            else:
+                disparar("flatpak", "run", ident)
         else:
             self.pedir(ident, "instalar")
 
@@ -1134,14 +1164,20 @@ class Janela(QWidget):
         self.pintar(ident)
         cmd = ["flatpak", "install", "--system", "--noninteractive", "-y", "flathub", ident] if o_que == "instalar" else \
               ["flatpak", "uninstall", "--system", "--noninteractive", "-y", ident]
+        if ident.startswith("deb:"):
+            cmd = ["pkexec", "/usr/lib/distro/programa", o_que, ident[4:]]
 
         def fim(codigo):
             self.instalados_ = self.instalados()
             self.agora = None
-            if codigo:
+            if codigo and ident.startswith("deb:"):
+                texto = f"Não deu para {o_que} {nome}. " + ("A senha não foi confirmada." if codigo in (126, 127) else self.t_prog.ultima())
+            elif codigo:
                 texto = f"Não deu para {o_que} {nome}. " + ("Confira a internet e tente de novo." if o_que == "instalar" else "Abra os detalhes.")
             elif o_que == "remover":
                 texto = f"{nome} foi removido."
+            elif ident.startswith("deb:") and not self.abrir_deb.get(ident):
+                texto = f"{nome} está instalado."
             else:
                 texto = f"{nome} está pronto. Ele também já aparece no menu iniciar."
                 if ident == "com.valvesoftware.Steam":
@@ -1161,13 +1197,17 @@ class Janela(QWidget):
         v = QVBoxLayout(topo)
         v.setContentsMargins(34, 28, 34, 10)
         v.setSpacing(10)
-        v.addWidget(titulo("Programas", "Clique em Instalar e pronto. Eles vêm do Flathub e se atualizam pela loja."))
+        v.addWidget(titulo("Programas", "Clique em Instalar e pronto. A busca olha o Flathub inteiro e o repositório do Debian."))
         self.busca = QLineEdit()
         self.busca.setPlaceholderText("Procurar por nome ou pelo que você quer fazer: reunião, música, desenho…")
         self.busca.setAccessibleName("Procurar programas")
         self.busca.setClearButtonEnabled(True)
         self.busca.textChanged.connect(lambda _: self.filtrar())
-        self.busca.returnPressed.connect(self.abrir_loja)
+        # espera a pessoa parar de digitar antes de olhar o catálogo inteiro
+        self.pausa = QTimer(self, singleShot=True, interval=350)
+        self.pausa.timeout.connect(self.procurar_tudo)
+        self.busca.textChanged.connect(lambda _: self.pausa.start())
+        self.busca.returnPressed.connect(self.procurar_tudo)
         v.addWidget(self.busca)
         h = Fluxo()
         self.g_cat = QButtonGroup(self)
@@ -1190,7 +1230,15 @@ class Janela(QWidget):
         self.cartoes_prog = [(x, self.cartao_programa(x)) for x in self.programas]
         v.addLayout(self.g_prog)
         self.sem = fraco("")
+        self.sem.linkActivated.connect(lambda _: self.baixar_listas())
         v.addWidget(self.sem)
+        self.v_achados = QVBoxLayout()
+        self.v_achados.setSpacing(10)
+        v.addLayout(self.v_achados)
+        self.tecnicos = QCheckBox("Mostrar também pacotes técnicos do Debian (ferramentas de terminal, servidores, linguagens)")
+        self.tecnicos.toggled.connect(lambda _: self.procurar_tudo())
+        self.tecnicos.hide()
+        v.addWidget(self.tecnicos)
         self.b_loja = QPushButton(QIcon.fromTheme("plasmadiscover"), "")
         self.b_loja.clicked.connect(self.abrir_loja)
         v.addWidget(self.b_loja, 0, Qt.AlignmentFlag.AlignLeft)
@@ -1218,9 +1266,106 @@ class Janela(QWidget):
                 self.g_prog.addWidget(q, n // 2, n % 2)
                 n += 1
         termo = self.busca.text().strip()
-        self.sem.setVisible(not n)
-        self.sem.setText(f"Nada com “{html.escape(termo)}” nesta seleção. A loja completa tem milhares de programas.")
+        self.sem.setVisible(len(termo) > 1)
+        self.sem.setText("Procurando no Flathub e no Debian…")
+        self.tecnicos.setVisible(len(termo) > 1)
+        self.limpar_achados()
         self.b_loja.setText(f"Procurar “{termo}” na loja completa" if termo else "Abrir a loja completa")
+
+    def limpar_achados(self):
+        """Tira os resultados da busca anterior, sem deixar botões mortos na vitrine."""
+        for w in self.achados:
+            for ident in [i for i, usos in self.vitrine.items() if any(u[0].parent() is w for u in usos)]:
+                self.vitrine[ident] = [u for u in self.vitrine[ident] if u[0].parent() is not w]
+            self.v_achados.removeWidget(w)
+            w.hide()
+            w.deleteLater()
+        self.achados = []
+
+    def procurar_tudo(self):
+        """Procura no catálogo inteiro, que já está no computador: o que se digita não sai daqui."""
+        self.pausa.stop()
+        termo = self.busca.text().strip()
+        if self.p_busca:
+            self.p_busca.finished.disconnect()
+            self.p_busca.kill()
+            self.p_busca.waitForFinished(500)
+            self.p_busca.deleteLater()
+            self.p_busca = None
+        if len(termo) < 2:
+            return
+        pedidos = [[termo.lstrip("-")]]
+        if self.tecnicos.isChecked():
+            pedidos.append(["--tecnicos", termo.lstrip("-")])
+        dados = []
+
+        def rodar():
+            p = self.p_busca = QProcess(self)
+            p.finished.connect(chegou)
+            p.start("distro-procurar", pedidos[len(dados)])
+
+        def chegou(*_):
+            p, self.p_busca = self.p_busca, None
+            try:
+                dados.append(json.loads(bytes(p.readAllStandardOutput()) or b"{}"))
+            except ValueError:
+                dados.append({})
+            p.deleteLater()
+            if len(dados) < len(pedidos):
+                rodar()
+            else:
+                self.mostrar_achados(termo, *dados)
+        rodar()
+
+    def mostrar_achados(self, termo, dados, tecnicos=None):
+        self.limpar_achados()
+        da_lista = {x[0] for x in self.programas}
+        flathub = [x for x in dados.get("flathub", []) if x["id"] not in da_lista]
+        debian = dados.get("debian", [])
+        ja = {x["id"] for x in debian}
+        grupos = [("Flathub", "Costumam ser as versões mais novas.", flathub),
+                  ("Debian", "Ocupam menos espaço e pedem a sua senha. A versão pode ser mais antiga.", debian),
+                  ("Pacotes técnicos do Debian", "Para quem sabe o que procura. A maioria não aparece no menu iniciar.",
+                   [x for x in (tecnicos or {}).get("debian", []) if x["id"] not in ja])]
+        for nome, explica, itens in grupos:
+            if not itens:
+                continue
+            w = QWidget()
+            g = QGridLayout(w)
+            g.setContentsMargins(0, 8, 0, 0)
+            g.setSpacing(12)
+            g.setColumnStretch(0, 1)
+            g.setColumnStretch(1, 1)
+            g.addWidget(fraco(f"<b>{nome}</b> · {explica}"), 0, 0, 1, 2)
+            self.achados.append(w)
+            self.v_achados.addWidget(w)
+            for n, x in enumerate(itens):
+                if x.get("abrir"):
+                    self.abrir_deb[x["id"]] = os.path.basename(x["abrir"])
+                desc = x["desc"] + (" · verificado" if x.get("verificado") else "")
+                g.addWidget(self.cartao_programa((x["id"], x["nome"], desc), x.get("figura", "")), 1 + n // 2, n % 2)
+        avisos = []
+        if not self.achados and not any(not q.isHidden() for _, q in self.cartoes_prog):
+            avisos.append(f"Nenhum programa com “{html.escape(termo)}”." + ("" if self.tecnicos.isChecked() else " Se for uma ferramenta de terminal ou um servidor, marque a opção abaixo."))
+        faltam = dados.get("faltam", ["flathub", "debian"])
+        if faltam:
+            avisos.append("A lista completa " + " e ".join({"flathub": "do Flathub", "debian": "do Debian"}[f] for f in faltam) +
+                          " ainda não foi baixada. <a href='baixar'>Baixar agora</a>")
+        self.sem.setText(" ".join(avisos))
+        self.sem.setVisible(bool(avisos))
+
+    def baixar_listas(self):
+        if self.agora or self.fila:
+            return
+        self.agora = "listas"
+
+        def fim(codigo):
+            self.agora = None
+            self.t_prog.rotulo.setText("Não deu para baixar as listas. Confira a internet e tente de novo." if codigo else "Listas em dia.")
+            self.procurar_tudo()
+            self.proximo()
+        self.t_prog.rodar("Baixando as listas de programas…", ["sh", "-c", "a=0; flatpak update --system --appstream --noninteractive flathub || a=1; "
+                                                              "pkexec /usr/lib/distro/programa listas x1 || a=1; distro-procurar --atualizar; exit $a"], fim)
 
     def abrir_loja(self):
         termo = self.busca.text().strip()

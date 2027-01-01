@@ -47,17 +47,18 @@ while IFS='|' read -r id nome grupo _ _; do
         c=$(credito "$id-$modo"); [ -n "$c" ] || c=$(credito "$id-claro")
         IFS='|' read -r _ _ autor licenca _ _ <<< "${c:-||$NOME|CC-BY-SA-4.0||}"
         printf '{"KPlugin":{"Id":"distro-%s-%s","Name":"%s %s","Authors":[{"Name":"%s"}],"License":"%s"}}\n' "$id" $modo "$nome" $modo "$autor" "$licenca" > "$W/metadata.json"
-        convert "$I" -resize 480x "$D/usr/share/distro/temas/$id-$modo.png"
+        # As Configurações exigem o nome .png; o conteúdo é JPEG, que fica nítido em 960 px sem pesar (o formato é lido do conteúdo)
+        convert "$I" -resize 960x540! -strip -quality 88 "jpeg:$D/usr/share/distro/temas/$id-$modo.png"
         L="$D/usr/share/plasma/look-and-feel/distro.$id.$modo"
         mkdir -p "$L"; cp -r modelos/tema/. "$L/"
         mkdir -p "$L/contents/previews"; cp "$D/usr/share/distro/temas/$id-$modo.png" "$L/contents/previews/preview.png"
         sed -i "s|@TEMA@|$id|g; s|@MODO@|$modo|g; s|@TITULO@|$nome $modo|g; s|@GRUPO@|$grupo|g; s|@CORES@|Distro-$id-$modo|g; s|@ICONES@|$icones|g; s|@SPLASH_FUNDO@|$sf|g; s|@SPLASH_TEXTO@|$st|g; s|@NOME@|$NOME|g; s|@VERSAO@|$VERSAO|g" \
             "$L/metadata.json" "$L/contents/defaults" "$L/contents/splash/Splash.qml"
-        # Tela de apresentação: o papel de parede desfocado, e a miniatura que as Configurações mostram
+        # Tela de apresentação: o papel de parede suavizado, e a miniatura que as Configurações mostram
         mkdir -p "$L/contents/splash/images"
-        convert "$I" -resize 960x540! -blur 0x10 -fill "$sf" -colorize 45 -strip -quality 85 "$L/contents/splash/images/fundo.jpg"
-        convert "$L/contents/splash/images/fundo.jpg" -resize 360x203! \( "marca/logos/$IDENTIDADE.png" -resize 50x \) -gravity center -geometry +0-8 -composite \
-            -fill "$st" -draw "roundrectangle 150,136 210,139 1,1" -strip "$L/contents/previews/splash.png"
+        convert "$I" -resize 1920x1080! -fill "$sf" -colorize 38 -strip -quality 82 "$L/contents/splash/images/fundo.jpg"
+        convert "$L/contents/splash/images/fundo.jpg" -resize 960x540! \( "marca/logos/$IDENTIDADE.png" -resize 133x \) -gravity center -geometry +0-21 -composite \
+            -fill "$st" -draw "roundrectangle 400,362 560,369 3,3" -strip -quality 90 "jpeg:$L/contents/previews/splash.png"
     done
 done < marca/temas.conf
 echo "$IDENTIDADE" > "$D/usr/share/distro/identidade"
