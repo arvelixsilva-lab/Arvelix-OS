@@ -76,6 +76,8 @@ jobs:
         with:
           name: pacotes
           path: saida
+      - name: Ferramentas
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq apt-utils gnupg >/dev/null
       - name: Assinar e montar o repositório
         env:
           CHAVE: ${{ secrets.ARVELIX_GPG_KEY }}
