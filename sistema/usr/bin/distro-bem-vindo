@@ -431,6 +431,7 @@ class Janela(QWidget):
         if not PENDRIVE:
             self.pagina("manutencao", "Drivers e segurança", "security-high", self.pg_manutencao())
             self.pagina("windows", "Programas do Windows", "application-x-ms-dos-executable", self.pg_windows(exe))
+            self.pagina("trazer", "Trazer do Windows", "folder-download", self.pg_trazer())
             self.pagina("empresa", "Conectar à empresa", "network-workgroup", *self.pg_empresa())
             self.pagina("ajuda", "Ajuda", "help-about", self.pg_ajuda())
         self.menu.currentRowChanged.connect(self.paginas.setCurrentIndex)
@@ -1579,6 +1580,220 @@ class Janela(QWidget):
         self.t_emp.rodar(texto, ["pkexec", "/usr/lib/distro/empresa", acao], fim, json.dumps(dados))
 
 
+    # ------------------------------------------------------ Trazer do Windows
+    def pg_trazer(self):
+        w, v = self.folha()
+        v.addWidget(titulo("Trazer do Windows", "Copia seus arquivos e favoritos de um Windows instalado neste computador ou em um HD externo. "
+                                                "O disco é aberto só para leitura: nada nele é alterado."))
+        self.caixa_win = QVBoxLayout()
+        v.addLayout(self.caixa_win)
+        v.addSpacing(6)
+        v.addWidget(fraco("Senhas salvas no navegador não podem ser copiadas: o Windows as tranca naquele computador. Use a sincronização do próprio navegador."))
+        v.addStretch()
+        self.p_win = self.win_dev = None
+        self.win_passo1()
+        return w
+
+    def win_tela(self):
+        """Troca o conteúdo da página por uma folha vazia."""
+        while self.caixa_win.count():
+            x = self.caixa_win.takeAt(0).widget()
+            x.hide()
+            x.deleteLater()
+        q = QWidget()
+        v = QVBoxLayout(q)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(12)
+        self.caixa_win.addWidget(q)
+        return v
+
+    def win_rodar(self, args, cada, fim, entrada=None):
+        """Roda o auxiliar e entrega cada linha JSON que ele disser."""
+        p = QProcess(self)
+        sobra = [b""]
+
+        def ler():
+            *linhas, sobra[0] = (sobra[0] + bytes(p.readAllStandardOutput())).split(b"\n")
+            for x in linhas:
+                try:
+                    cada(json.loads(x))
+                except ValueError:
+                    pass
+        p.readyReadStandardOutput.connect(ler)
+        p.finished.connect(lambda *_: (ler(), fim()))
+        p.errorOccurred.connect(lambda e: fim() if e == QProcess.ProcessError.FailedToStart else None)
+        p.start("distro-windows", args)
+        if entrada is not None:
+            p.write(entrada.encode())
+            p.closeWriteChannel()
+        self.p_win = p
+        return p
+
+    def win_soltar(self):
+        if self.win_dev:
+            subprocess.Popen(["distro-windows", "soltar", self.win_dev], start_new_session=True)
+            self.win_dev = None
+
+    def win_botao(self, v, texto, acao, icone=None):
+        b = QPushButton(QIcon.fromTheme(icone), texto) if icone else QPushButton(texto)
+        b.clicked.connect(lambda _=False: acao())
+        v.addWidget(b, 0, Qt.AlignmentFlag.AlignLeft)
+        return b
+
+    def win_aviso(self, texto, botao="Voltar"):
+        v = self.win_tela()
+        t = QLabel(texto)
+        t.setWordWrap(True)
+        v.addWidget(t)
+        self.win_botao(v, botao, self.win_passo1)
+
+    @staticmethod
+    def medida(n):
+        for u in ("bytes", "KB", "MB"):
+            if n < 1000:
+                return f"{n:.0f} {u}"
+            n /= 1000
+        return f"{n:.1f} GB".replace(".", ",")
+
+    def win_passo1(self):
+        v = self.win_tela()
+        v.addWidget(QLabel("<b>1. De onde vêm os arquivos?</b>"))
+        achados = []
+
+        def fim():
+            for x in achados:
+                nome = html.escape(" · ".join(y for y in (x["nome"] or "Disco do Windows", x["modelo"], self.medida(x["tamanho"])) if y))
+                if x["trancado"]:
+                    self.linha(v, "drive-harddisk-encrypted", nome, "Protegido pelo BitLocker. Abra os arquivos, clique nesse disco, informe a senha ou a chave de recuperação "
+                               "e depois clique em Procurar de novo.", "Abrir arquivos", lambda: disparar("dolphin"))
+                else:
+                    self.linha(v, "drive-harddisk", nome, "Pode pedir a senha de administrador deste computador.", "Usar este", lambda _=False, y=x: self.win_passo2(y))
+            if not achados:
+                v.addWidget(fraco("Nenhum disco do Windows foi encontrado. Se os arquivos estão em outro computador, copie-os para um HD externo e ligue-o aqui."))
+            self.win_botao(v, "Procurar de novo", self.win_passo1, "view-refresh")
+        self.win_rodar(["discos"], lambda x: achados.append(x) if "dev" in x else None, fim)
+
+    def win_passo2(self, disco):
+        v = self.win_tela()
+        espera, barra = QLabel("Abrindo o disco e medindo as pastas… pode levar alguns minutos."), QProgressBar()
+        barra.setRange(0, 0)
+        barra.setTextVisible(False)
+        v.addWidget(espera)
+        v.addWidget(barra)
+        dados, gente = {}, []
+
+        def cada(x):
+            gente.append(x) if "pessoa" in x else dados.update(x)
+
+        def abriu():
+            if "pasta" not in dados:
+                self.win_aviso(dados.get("erro", "Não deu para abrir esse disco."))
+                return
+            self.win_dev = disco["dev"] if dados.get("montei") else None
+            self.win_rodar(["pessoas", dados["pasta"]], cada, mediu)
+
+        def mediu():
+            if not gente:
+                self.win_soltar()
+                self.win_aviso(dados.get("erro", "Não achei arquivos de usuários nesse Windows."))
+                return
+            espera.setText("<b>2. O que você quer trazer?</b>")
+            barra.hide()
+            for g in gente:
+                self.win_pessoa(v, g)
+            self.win_botao(v, "Escolher outro disco", lambda: (self.win_soltar(), self.win_passo1()))
+        self.win_rodar(["abrir", disco["dev"]], cada, abriu)
+
+    def win_pessoa(self, v, g):
+        nome = html.escape(g["nome"])
+        c, _ = self.quadro(v, "user-identity", nome, f"Os arquivos vão para “Vindos do Windows/{nome}”, dentro de Documentos, Imagens e das outras pastas.")
+        grade = QGridLayout()
+        grade.setContentsMargins(46, 0, 0, 0)
+        caixas = []
+        for i, t in enumerate(g["itens"]):
+            quanto = "" if t["id"] == "favoritos" else f"  ({self.medida(t['bytes'])}, {t['arquivos']} arquivo{'s' if t['arquivos'] > 1 else ''})"
+            k = QCheckBox(t["nome"] + quanto)
+            k.setChecked(True)
+            caixas.append((k, t))
+            grade.addWidget(k, i // 2, i % 2)
+        c.addLayout(grade)
+        h = QHBoxLayout()
+        h.setContentsMargins(46, 4, 0, 0)
+        b = QPushButton()
+        b.setObjectName("principal")
+        nota = fraco("")
+
+        def escolhidos():
+            return [t for k, t in caixas if k.isChecked()]
+
+        def somar(_=None):
+            n, livre = sum(t["bytes"] for t in escolhidos()), shutil.disk_usage(Path.home()).free
+            cabe = n < livre - 2e9
+            b.setEnabled(bool(escolhidos()) and cabe)
+            b.setText(f"Trazer {self.medida(n)}" if n else "Trazer")
+            nota.setText(f"Espaço livre aqui: {self.medida(livre)}." + ("" if cabe else " Não cabe: desmarque alguma pasta."))
+        for k, _t in caixas:
+            k.toggled.connect(somar)
+        somar()
+        b.clicked.connect(lambda _=False: self.win_passo3(g["pessoa"], [t["id"] for t in escolhidos()]))
+        h.addWidget(b)
+        h.addWidget(nota, 1)
+        c.addLayout(h)
+
+    def win_passo3(self, pessoa, itens):
+        v = self.win_tela()
+        t, barra = QLabel("<b>3. Copiando…</b>"), QProgressBar()
+        barra.setRange(0, 0)
+        barra.setTextVisible(False)
+        d = fraco("")
+        v.addWidget(t)
+        v.addWidget(barra)
+        v.addWidget(d)
+        v.addWidget(fraco("Você pode usar o computador enquanto isso. Só não feche a Central nem desligue o disco."))
+        r = {}
+
+        def cada(x):
+            if "passo" in x:
+                t.setText(f"<b>3. {html.escape(x['passo'])}</b>")
+            if "arquivo" in x:
+                t.setText("<b>3. Copiando…</b>")
+                barra.setRange(0, 1000)
+                barra.setValue(int(1000 * x["feito"] / max(x["total"], 1)))
+                d.setText(f"{self.medida(x['feito'])} de {self.medida(x['total'])} · {html.escape(x['arquivo'][:70])}")
+            if "fim" in x or "erro" in x:
+                r.update(x)
+
+        def fim():
+            self.win_soltar()
+            self.p_win = None
+            if "fim" not in r:
+                self.win_aviso(r.get("erro", "A cópia parou antes do fim. Comece de novo: ela continua de onde parou."))
+                return
+            s = "Pronto! Procure “Vindos do Windows” dentro das suas pastas." if r["fim"] == "ok" else "Cópia interrompida. Se começar de novo, ela continua de onde parou."
+            s = f"<b>{s}</b><br>Arquivos copiados agora: {r['copiados']}."
+            if r["falhas"]:
+                s += f" Não puderam ser lidos: {r['falhas']}, em geral por estarem só na nuvem do OneDrive." + (" A lista está em Documentos." if r["fim"] == "ok" else "")
+            if r.get("favoritos"):
+                s += ("<br><br><b>Favoritos:</b> no Firefox, aperte Ctrl+Shift+O, abra “Importar e backup”, escolha “Importar favoritos de HTML” "
+                      "e pegue o arquivo em Documentos, na pasta “Vindos do Windows”.")
+            self.win_aviso(s, "Trazer mais")
+        p = self.win_rodar(["copiar"], cada, fim, json.dumps({"pessoa": pessoa, "itens": itens}))
+        b = self.win_botao(v, "Parar", lambda: (b.setEnabled(False), p.terminate()))
+        self.copiando = p
+
+    def closeEvent(self, e):
+        p = getattr(self, "copiando", None)
+        if p and p.state() != QProcess.ProcessState.NotRunning:
+            r = QMessageBox.question(self, NOME, "A cópia do Windows ainda não terminou. Parar e fechar?")
+            if r != QMessageBox.StandardButton.Yes:
+                e.ignore()
+                return
+            p.terminate()
+            p.waitForFinished(8000)
+        if not PENDRIVE:
+            self.win_soltar()
+        e.accept()
+
     # ------------------------------------------------------------------ Ajuda
     SINAIS = {"ok": ("✓", "#2f9e6e", "certo"), "aviso": ("!", "#c98a12", "atenção"), "erro": ("✕", "#d14b57", "problema"),
               "info": ("?", "#5f759f", "não testado"), "espera": ("…", "#3b5280", "testando")}
@@ -1779,7 +1994,7 @@ def main():
         exe = resto[0] if resto else ""
     if primeira and not PENDRIVE:
         Janela.lembrar(False)   # abre sozinho só na primeira vez
-    j = Janela(exe, next((a[2:] for a in arg if a in ("--empresa", "--programas", "--sites", "--aparencia", "--manutencao", "--ajuda")), "inicio"))
+    j = Janela(exe, next((a[2:] for a in arg if a in ("--empresa", "--programas", "--sites", "--aparencia", "--manutencao", "--trazer", "--ajuda")), "inicio"))
     j.show()
     return app.exec()
 

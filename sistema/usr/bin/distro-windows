@@ -1,0 +1,399 @@
+#!/usr/bin/python3
+"""Traz arquivos e favoritos de um Windows instalado em outro disco ou partição. Nunca escreve no disco de origem.
+
+  distro-windows discos                   uma linha JSON por partição do Windows
+  distro-windows abrir DISPOSITIVO        monta só para leitura e mostra a pasta
+  distro-windows pessoas PASTA            uma linha JSON por usuário do Windows, com o tamanho de cada item
+  distro-windows copiar                   pedido em JSON pela entrada padrão: {"pessoa": PASTA, "itens": [...]}
+  distro-windows soltar DISPOSITIVO
+"""
+import html
+import json
+import os
+import re
+import shutil
+import signal
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+SUB = "Vindos do Windows"
+# item: (nome, pasta XDG de destino, nomes possíveis na pasta do usuário e dentro do OneDrive)
+PASTAS = {
+    "documentos": ("Documentos", "DOCUMENTS", ("Documents", "Documentos", "My Documents", "Meus documentos")),
+    "imagens": ("Imagens", "PICTURES", ("Pictures", "Imagens", "My Pictures", "Minhas imagens")),
+    "mesa": ("Área de trabalho", "DESKTOP", ("Desktop", "Área de Trabalho", "Área de trabalho")),
+    "downloads": ("Downloads", "DOWNLOAD", ("Downloads",)),
+    "musicas": ("Músicas", "MUSIC", ("Music", "Músicas", "My Music", "Minhas músicas")),
+    "videos": ("Vídeos", "VIDEOS", ("Videos", "Vídeos", "My Videos", "Meus vídeos")),
+}
+IGNORAR_PESSOAS = {"public", "default", "default user", "all users", "defaultapppool", "todos os usuários", "usuário padrão", "público"}
+IGNORAR = re.compile(r"^(desktop\.ini|thumbs\.db|ehthumbs\.db|~\$.*|\.849c9593-.*)$", re.I)
+NAVEGADORES = (("Chrome", "AppData/Local/Google/Chrome/User Data"), ("Edge", "AppData/Local/Microsoft/Edge/User Data"),
+               ("Brave", "AppData/Local/BraveSoftware/Brave-Browser/User Data"), ("Opera", "AppData/Roaming/Opera Software/Opera Stable"),
+               ("Vivaldi", "AppData/Local/Vivaldi/User Data"))
+
+
+class Erro(Exception):
+    pass
+
+
+def dizer(**k):
+    print(json.dumps(k, ensure_ascii=False), flush=True)
+
+
+def filho(pasta, nome):
+    """Acha uma pasta sem ligar para maiúsculas, como o Windows."""
+    atual = Path(pasta)
+    for parte in nome.split("/"):
+        try:
+            atual = next(x for x in atual.iterdir() if x.name.casefold() == parte.casefold())
+        except (StopIteration, OSError):
+            return None
+    return atual
+
+
+# ---------------------------------------------------------------- discos
+def discos():
+    r = subprocess.run(["lsblk", "-J", "-b", "-o", "PATH,FSTYPE,SIZE,LABEL,MOUNTPOINTS,MODEL,TYPE,PARTTYPENAME,RM"], capture_output=True, text=True)
+    achados = []
+
+    def ver(d, modelo):
+        modelo = (d.get("model") or modelo or "").strip()
+        tipo = (d.get("fstype") or "").lower()
+        nome = d.get("label") or ""
+        tam = int(d.get("size") or 0)
+        recup = "recovery" in (d.get("parttypename") or "").lower() or nome.casefold() in ("recovery", "winre", "recuperação", "reservado pelo sistema", "system reserved")
+        if tipo in ("ntfs", "bitlocker") and tam > 8e9 and not recup:
+            trancado = tipo == "bitlocker"
+            if not (trancado and any((c.get("fstype") or "").lower() == "ntfs" for c in d.get("children") or [])):
+                achados.append({"dev": d["path"], "nome": nome, "modelo": modelo, "tamanho": tam, "trancado": trancado,
+                                "pasta": next((m for m in d.get("mountpoints") or [] if m), None)})
+        for c in d.get("children") or []:
+            ver(c, modelo)
+    for d in json.loads(r.stdout or "{}").get("blockdevices", []):
+        ver(d, "")
+    for x in achados:
+        dizer(**x)
+
+
+def conferir_dev(dev):
+    if not re.fullmatch(r"/dev/[A-Za-z0-9/_.-]+", dev) or ".." in dev:
+        raise Erro("disco inválido.")
+    return dev
+
+
+def abrir(dev):
+    conferir_dev(dev)
+    r = subprocess.run(["lsblk", "-n", "-o", "MOUNTPOINTS", dev], capture_output=True, text=True)
+    pasta = next((x.strip() for x in r.stdout.splitlines() if x.strip()), None)
+    montei = False
+    if not pasta:
+        r = subprocess.run(["udisksctl", "mount", "-b", dev, "-o", "ro"], capture_output=True, text=True, env=dict(os.environ, LC_ALL="C.UTF-8", LANGUAGE="C"))
+        m = re.search(r" at (/.+?)\.?\s*$", r.stdout)
+        if r.returncode or not m:
+            s = (r.stderr + r.stdout).lower()
+            print(r.stderr.strip(), file=sys.stderr)
+            if "not authorized" in s or "dismissed" in s:
+                raise Erro("sem a senha de administrador não dá para abrir esse disco.")
+            raise Erro("não deu para abrir esse disco. Se o Windows foi só suspenso, ligue nele, desligue segurando Shift e tente de novo.")
+        pasta, montei = m.group(1), True
+    dizer(pasta=pasta, montei=montei)
+
+
+def soltar(dev):
+    subprocess.run(["udisksctl", "unmount", "-b", conferir_dev(dev)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+# --------------------------------------------------------------- pessoas
+def origens(pessoa, item):
+    """Pastas de um item, contando as que o OneDrive passou para dentro dele."""
+    vistas, saida = set(), []
+    bases = [Path(pessoa)]
+    try:
+        bases += [x for x in Path(pessoa).iterdir() if x.name.casefold().startswith("onedrive") and x.is_dir()]
+    except OSError:
+        pass
+    for b in bases:
+        for n in PASTAS[item][2]:
+            p = filho(b, n)
+            try:
+                if p is None or p.is_symlink() or not p.is_dir():
+                    continue
+                k = (p.stat().st_dev, p.stat().st_ino)
+            except OSError:
+                continue
+            if k not in vistas:
+                vistas.add(k)
+                saida.append(p)
+    return saida
+
+
+def arquivos(raiz):
+    """(caminho, stat) dos arquivos comuns. Atalhos do Windows para outras pastas aparecem como links e ficam de fora."""
+    for onde, pastas, nomes in os.walk(raiz, followlinks=False):
+        pastas[:] = [p for p in pastas if not os.path.islink(os.path.join(onde, p)) and p != "$RECYCLE.BIN"]
+        for n in nomes:
+            if IGNORAR.match(n):
+                continue
+            c = os.path.join(onde, n)
+            try:
+                s = os.lstat(c)
+            except OSError:
+                yield c, None
+                continue
+            if stat.S_ISREG(s.st_mode):
+                yield c, s
+
+
+def favoritos(pessoa):
+    """[(navegador, perfil, arquivo)]"""
+    saida = []
+    for nome, onde in NAVEGADORES:
+        base = filho(pessoa, onde)
+        if not base:
+            continue
+        perfis = [base] + sorted(x for x in base.iterdir() if x.is_dir() and re.match(r"(Default|Profile \d+)$", x.name))
+        saida += [(nome, p.name if p != base else "", p / "Bookmarks") for p in perfis if (p / "Bookmarks").is_file()]
+    base = filho(pessoa, "AppData/Roaming/Mozilla/Firefox/Profiles")
+    if base:
+        saida += [("Firefox", p.name, p / "places.sqlite") for p in sorted(base.iterdir()) if (p / "places.sqlite").is_file()]
+    return saida
+
+
+def pessoas(pasta):
+    usuarios = filho(pasta, "Users") or filho(pasta, "Usuários")
+    if not usuarios:
+        raise Erro("não achei um Windows nesse disco. Se ele guarda só arquivos, abra pelo gerenciador de arquivos.")
+    n = 0
+    for p in sorted(usuarios.iterdir()):
+        try:
+            if p.is_symlink() or not p.is_dir() or p.name.casefold() in IGNORAR_PESSOAS or not (filho(p, "AppData") or filho(p, "Desktop")):
+                continue
+            itens = []
+            for k, (nome, _x, _n) in PASTAS.items():
+                total = qt = 0
+                for o in origens(p, k):
+                    for _c, s in arquivos(o):
+                        if s:
+                            total += s.st_size
+                            qt += 1
+                if qt:
+                    itens.append({"id": k, "nome": nome, "bytes": total, "arquivos": qt})
+            fav = favoritos(p)
+        except OSError:
+            continue
+        if fav:
+            itens.append({"id": "favoritos", "nome": "Favoritos: " + ", ".join(dict.fromkeys(f[0] for f in fav)), "bytes": 0, "arquivos": len(fav)})
+        if itens:
+            n += 1
+            dizer(pessoa=str(p), nome=p.name, itens=itens)
+    if not n:
+        raise Erro("não achei arquivos de usuários nesse Windows.")
+
+
+# ---------------------------------------------------------------- cópia
+def destino(chave, pessoa):
+    try:
+        r = subprocess.run(["xdg-user-dir", chave], capture_output=True, text=True)
+        p = Path(r.stdout.strip() or Path.home())
+    except OSError:
+        p = Path.home()
+    return p / SUB / Path(pessoa).name
+
+
+def ja_veio(alvo, s):
+    """O arquivo, ou a cópia dele com número no nome, já está no destino?"""
+    n, este = 2, alvo
+    while True:
+        try:
+            a = este.lstat()
+        except OSError:
+            return False
+        if a.st_size == s.st_size and abs(a.st_mtime - s.st_mtime) < 3:
+            return True
+        este = alvo.with_name(f"{alvo.stem} ({n}){alvo.suffix}")
+        n += 1
+
+
+class Parar(Exception):
+    pass
+
+
+def copiar():
+    pedido = json.loads(sys.stdin.read())
+    pessoa = Path(pedido["pessoa"])
+    itens = [i for i in pedido["itens"] if i in PASTAS or i == "favoritos"]
+    if not pessoa.is_dir() or not itens:
+        raise Erro("nada para copiar.")
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(Parar()))
+    dizer(passo="Calculando o tamanho…")
+    lista, total, falhas = [], 0, []
+    reservados = set()
+    for i in itens:
+        if i == "favoritos":
+            continue
+        d = destino(PASTAS[i][1], pessoa)
+        for o in origens(pessoa, i):
+            for c, s in arquivos(o):
+                if s is None:
+                    falhas.append(c)
+                    continue
+                alvo = d / os.path.relpath(c, o)
+                # mesma pasta no usuário e no OneDrive: o segundo arquivo de mesmo nome ganha outro nome
+                n = 2
+                while str(alvo) in reservados:
+                    alvo = alvo.with_name(f"{Path(c).stem} ({n}){Path(c).suffix}")
+                    n += 1
+                reservados.add(str(alvo))
+                if not ja_veio(alvo, s):
+                    lista.append((c, s, alvo))
+                    total += s.st_size
+    livre = shutil.disk_usage(Path.home()).free
+    if total > livre - 2e9:
+        raise Erro(f"faltam {(total - livre + 2e9) / 1e9:.0f} GB de espaço. Desmarque alguma pasta, como Vídeos, e tente de novo.")
+    feitos = copiados = 0
+    ultimo = 0.0
+    novo = None
+    try:
+        for c, s, alvo in lista:
+            try:
+                alvo.parent.mkdir(parents=True, exist_ok=True)
+                if alvo.exists():       # o usuário já mexeu na cópia anterior: não pisa em cima
+                    n = 2
+                    while alvo.exists():
+                        alvo = alvo.with_name(f"{Path(c).stem} ({n}){Path(c).suffix}")
+                        n += 1
+                novo = alvo.with_name(alvo.name[:200] + ".copiando")
+                parcial = 0
+                with open(c, "rb") as e, open(novo, "wb") as g:
+                    while bloco := e.read(4 << 20):
+                        g.write(bloco)
+                        parcial += len(bloco)
+                        if time.monotonic() - ultimo > .4:
+                            ultimo = time.monotonic()
+                            dizer(feito=feitos + parcial, total=total, arquivo=os.path.basename(c))
+                if parcial != s.st_size:
+                    raise OSError("tamanho diferente")
+                os.utime(novo, (s.st_mtime, s.st_mtime))
+                os.replace(novo, alvo)
+                copiados += 1
+            except OSError as e:
+                if novo:
+                    Path(novo).unlink(missing_ok=True)
+                if e.errno == 28:
+                    raise Erro("o disco encheu no meio da cópia. O que já foi copiado está guardado.") from e
+                falhas.append(c)
+            novo = None
+            feitos += s.st_size
+    except Parar:
+        if novo:
+            Path(novo).unlink(missing_ok=True)
+        dizer(fim="parado", copiados=copiados, falhas=len(falhas))
+        return
+    fav = []
+    if "favoritos" in itens:
+        dizer(passo="Trazendo os favoritos…", feito=total, total=total)
+        fav = salvar_favoritos(pessoa)
+    if falhas:
+        d = destino("DOCUMENTS", pessoa)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "arquivos que nao vieram.txt").write_text("Estes arquivos não puderam ser lidos. Em geral, estão só na nuvem do OneDrive: baixe-os em onedrive.live.com.\n\n"
+                                                      + "\n".join(os.path.relpath(x, pessoa) for x in falhas) + "\n", errors="replace")
+    dizer(fim="ok", copiados=copiados, falhas=len(falhas), favoritos=[str(x) for x in fav])
+
+
+def ler_chromium(arq):
+    def no(x):
+        if x.get("type") == "url":
+            return (x.get("name") or x.get("url"), x.get("url"))
+        return (x.get("name") or "", [no(c) for c in x.get("children", [])])
+    r = json.loads(arq.read_text("utf-8"))["roots"]
+    return [no(v) for v in r.values() if isinstance(v, dict) and v.get("children")]
+
+
+def ler_firefox(arq):
+    with tempfile.TemporaryDirectory() as t:        # o SQLite precisa de uma cópia onde possa escrever
+        for s in ("", "-wal"):
+            if Path(str(arq) + s).exists():
+                shutil.copyfile(str(arq) + s, Path(t) / ("p.sqlite" + s))
+        c = sqlite3.connect(Path(t) / "p.sqlite")
+        linhas = c.execute("SELECT b.id, b.parent, b.type, b.title, p.url FROM moz_bookmarks b LEFT JOIN moz_places p ON p.id = b.fk ORDER BY b.position").fetchall()
+        raiz = dict(c.execute("SELECT guid, id FROM moz_bookmarks WHERE guid IN ('menu________','toolbar_____','unfiled_____','mobile______')").fetchall())
+        c.close()
+    filhos = {}
+    for x in linhas:
+        filhos.setdefault(x[1], []).append(x)
+
+    def montar(i, fundo=0):
+        s = []
+        for ident, _p, tipo, tit, url in filhos.get(i, []):
+            if tipo == 1 and url and url.startswith(("http", "ftp")):
+                s.append((tit or url, url))
+            elif tipo == 2 and fundo < 40:
+                s.append((tit or "", montar(ident, fundo + 1)))
+        return s
+    nomes = {"menu________": "Menu", "toolbar_____": "Barra de favoritos", "unfiled_____": "Outros", "mobile______": "Celular"}
+    return [(nomes[g], montar(i)) for g, i in raiz.items() if montar(i)]
+
+
+def salvar_favoritos(pessoa):
+    feitos = []
+    for nav, perfil, arq in favoritos(pessoa):
+        try:
+            arvore = ler_firefox(arq) if nav == "Firefox" else ler_chromium(arq)
+        except (OSError, ValueError, KeyError, sqlite3.Error):
+            continue
+
+        def texto(nos, recuo=1):
+            s = ""
+            for nome, v in nos:
+                if isinstance(v, str):
+                    if re.match(r"(https?|ftp)://", v, re.I):
+                        s += "    " * recuo + f'<DT><A HREF="{html.escape(v)}">{html.escape(nome)}</A>\n'
+                elif v:
+                    s += "    " * recuo + f"<DT><H3>{html.escape(nome)}</H3>\n" + "    " * recuo + "<DL><p>\n" + texto(v, recuo + 1) + "    " * recuo + "</DL><p>\n"
+            return s
+        corpo = texto(arvore)
+        if "<A " not in corpo:
+            continue
+        d = destino("DOCUMENTS", pessoa)
+        d.mkdir(parents=True, exist_ok=True)
+        extra = f" {perfil}" if perfil and perfil != "Default" and nav != "Firefox" else ""
+        alvo, n = d / f"Favoritos do {nav}{extra}.html", 2
+        while alvo in feitos:
+            alvo = d / f"Favoritos do {nav}{extra} ({n}).html"
+            n += 1
+        alvo.write_text('<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">\n'
+                        f"<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n{corpo}</DL><p>\n", "utf-8")
+        feitos.append(alvo)
+    return feitos
+
+
+def main():
+    a = sys.argv[1:]
+    try:
+        if a == ["discos"]:
+            discos()
+        elif a == ["copiar"]:
+            copiar()
+        elif len(a) == 2 and a[0] in ("abrir", "pessoas", "soltar"):
+            {"abrir": abrir, "pessoas": pessoas, "soltar": soltar}[a[0]](a[1])
+        else:
+            print(__doc__, file=sys.stderr)
+            return 2
+    except Erro as e:
+        t = str(e)
+        dizer(erro=t[:1].upper() + t[1:])
+        return 1
+    except Parar:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

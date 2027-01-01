@@ -32,6 +32,7 @@ Se parar com erro, o motivo está no fim do `build.log`.
 | Central Arvelix (app de boas-vindas) | `sistema/usr/bin/distro-bem-vindo` |
 | Vitrine de programas | `sistema/usr/share/distro/programas.conf` |
 | Ajuda: testes e relatório | `sistema/usr/bin/distro-ajuda` |
+| Trazer do Windows | `sistema/usr/bin/distro-windows` |
 | Sites como apps | `sistema/usr/share/distro/sites.conf` e `sistema/usr/bin/distro-site` |
 | Instalador | `sistema/etc/calamares/` e `sistema/usr/lib/distro/instalador` |
 | Comandos rodados na construção | `config/hooks/normal/0500-distro.hook.chroot` |
