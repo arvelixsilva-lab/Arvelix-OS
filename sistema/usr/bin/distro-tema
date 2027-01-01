@@ -5,6 +5,8 @@
 #   distro-tema --icones tema|papirus
 #   distro-tema --cursor NOME              ex.: breeze_cursors
 #   distro-tema --fundo ARQUIVO|tema [claro|escuro]   papel de parede e, se vier, o modo que combina com ele
+#   distro-tema --estilo NOME|padrao       barra, menus e avisos (arvelix-vidro, arvelix-neon…)
+#   distro-tema --janela NOME|padrao       bordas das janelas (Arvelix, Arvelix-Pontos…); segue o modo claro ou escuro
 #   distro-tema --hora                     usado pelo temporizador do modo automático
 C="${XDG_CONFIG_HOME:-$HOME/.config}/distro-aparencia"
 ler() { sed -n "s/^$1=//p" "$C" 2>/dev/null | tail -1; }
@@ -13,7 +15,7 @@ guardar() {
     { grep -v "^$1=" "$C" 2>/dev/null; echo "$1=$2"; } > "$C.novo"; mv "$C.novo" "$C"
 }
 uso() {
-    sed -n '2,8s/^# \{0,1\}//p' "$0" >&2
+    sed -n '2,10s/^# \{0,1\}//p' "$0" >&2
     echo "temas: $(grep -v '^#' /usr/share/distro/temas.conf | cut -d'|' -f1 | tr '\n' ' ')" >&2
     exit 2
 }
@@ -64,11 +66,19 @@ barra() {
     [ -d "/usr/share/plasma/desktoptheme/$outro" ] || return 0
     sleep 1
     plasma-apply-desktoptheme "$outro" >/dev/null 2>&1
-    plasma-apply-desktoptheme default >/dev/null 2>&1
+    e=$(ler estilo); [ -n "$e" ] && [ -d "/usr/share/plasma/desktoptheme/$e" ] || e=default
+    plasma-apply-desktoptheme "$e" >/dev/null 2>&1
+}
+janela() {
+    b=org.kde.breeze; t=Breeze; j=$(ler janela)-$modo
+    if [ -d "/usr/share/aurorae/themes/$j" ]; then b=org.kde.kwin.aurorae; t=__aurorae__svg__$j; fi
+    kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key library "$b"
+    kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key theme "$t"
+    gdbus call --session --dest org.kde.KWin --object-path /KWin --method org.kde.KWin.reconfigure >/dev/null 2>&1
 }
 aplicar() {
     plasma-apply-lookandfeel -a "distro.$tema.$modo"
-    cores; icones; cursor; fundo; barra
+    cores; icones; cursor; janela; fundo; barra
 }
 
 case "$1" in
@@ -80,6 +90,20 @@ case "$1" in
         esac
         cores; barra ;;
     --icones) case "$2" in tema|papirus) guardar icones "$2" ;; *) uso ;; esac; icones ;;
+    --estilo)
+        case "$2" in
+            padrao) guardar estilo "" ;;
+            */*|.*|'') uso ;;
+            *) [ -d "/usr/share/plasma/desktoptheme/$2" ] || uso; guardar estilo "$2" ;;
+        esac
+        barra ;;
+    --janela)
+        case "$2" in
+            padrao) guardar janela "" ;;
+            */*|.*|'') uso ;;
+            *) [ -d "/usr/share/aurorae/themes/$2-claro" ] || uso; guardar janela "$2" ;;
+        esac
+        janela ;;
     --cursor) [ -d "/usr/share/icons/${2:-/x}/cursors" ] || uso; guardar cursor "$2"; cursor ;;
     --fundo)
         if [ "$2" = tema ]; then guardar fundo ""

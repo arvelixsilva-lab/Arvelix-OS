@@ -1005,7 +1005,7 @@ class Janela(QWidget):
                 b = QPushButton(nome)
                 b.setCheckable(True)
                 b.setChecked(chave == atual)
-                b.setMinimumWidth(100)
+                b.setMinimumWidth(80)
                 b.clicked.connect(lambda _=False, c=chave: acao(c))
                 g.addButton(b)
                 h.addWidget(b)
@@ -1014,11 +1014,19 @@ class Janela(QWidget):
 
         v.addSpacing(4)
         opcoes("Tamanho da barra", (("pequena", "Pequena"), ("normal", "Normal"), ("grande", "Grande")), self.tamanho, lambda t: aplicar(tamanho=t))
+        estilos = [("padrao", "Padrão")] + [(f"arvelix-{x}", n) for x, n in (("vidro", "Vidro"), ("curvas", "Curvas"), ("neon", "Neon"), ("solido", "Sólido"), ("noite", "Noite"))
+                                            if Path("/usr/share/plasma/desktoptheme/arvelix-" + x).is_dir()]
+        if len(estilos) > 1:
+            opcoes("Estilo da barra e dos menus", estilos, self.preferencia("estilo") or "padrao", lambda x: disparar("distro-tema", "--estilo", x))
         v.addSpacing(10)
         v.addWidget(QLabel("<b>Janelas</b>"))
         r = subprocess.run(["kreadconfig6", "--file", "kwinrc", "--group", "org.kde.kdecoration2", "--key", "ButtonsOnLeft"], capture_output=True, text=True)
         opcoes("Botões de fechar e minimizar", (("direita", "À direita"), ("esquerda", "À esquerda")), "esquerda" if "X" in r.stdout else "direita",
                lambda x: disparar("distro-janelas", x))
+        bordas = [("padrao", "Padrão")] + [(x, n) for x, n in (("Arvelix", "Arvelix"), ("Arvelix-Pontos", "Pontos"), ("Arvelix-Fina", "Fina"), ("Arvelix-Neon", "Neon"))
+                                           if Path("/usr/share/aurorae/themes", x + "-claro").is_dir()]
+        if len(bordas) > 1:
+            opcoes("Bordas das janelas", bordas, self.preferencia("janela") or "padrao", lambda x: disparar("distro-tema", "--janela", x))
         v.addSpacing(10)
         b = QPushButton(QIcon.fromTheme("systemsettings"), "Mais opções de aparência")
         b.clicked.connect(lambda: disparar("systemsettings", "kcm_landingpage"))

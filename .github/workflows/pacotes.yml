@@ -73,7 +73,11 @@ jobs:
           command -v galculator; nega $P remover bash; nega $P instalar 'galculator-'; nega $P instalar naoexiste-xyz
           $P remover galculator > p.log 2>&1 || { cat p.log; exit 1; }
           nega command -v galculator
-          apt-cache policy arc-kde materia-kde orchis-kde kwin-decoration-oxygen plasma-theme-oxygen kwin-style-aurorae
+          # as bordas de janela do Arvelix dependem do Aurorae: em que pacote do KWin ele vem?
+          cd /tmp; apt-get download -qq kwin-common kwin-data kwin-x11 kwin-wayland
+          for p in kwin-*.deb; do dpkg-deb -c "$p" | grep -o 'plugins/.*aurorae.*\.so$' | sed "s/^/${p%%_*}: /" || true; done | tee aurorae.txt
+          grep -q 'kdecoration3/org.kde.kwin.aurorae.so' aurorae.txt
+          apt-get install -s -qq apt-config-icons >/dev/null
       - name: Conferir a vitrine no Flathub
         run: |
           ruins=0

@@ -63,6 +63,8 @@ while IFS='|' read -r id nome grupo _ _; do
     done
 done < marca/temas.conf
 echo "$IDENTIDADE" > "$D/usr/share/distro/identidade"
+# Estilos do Plasma e bordas de janela próprios
+python3 marca/gerar-estilos.py "$D"
 # Esquemas de cores: Breeze com a cor de destaque de cada tema
 C="$D/usr/share/color-schemes"; mkdir -p "$C"
 cores() { # id modo nome cor base
