@@ -8,6 +8,8 @@ Xvfb :6 -screen 0 1600x900x24 > /dev/null 2>&1 &
 sleep 2
 kwin_wayland --x11-display :6 --width 1600 --height 900 --no-lockscreen --socket wayland-8 > /tmp/kwin2.log 2>&1 &
 sleep 8; export WAYLAND_DISPLAY=wayland-8 QT_QPA_PLATFORM=wayland
+K=$(find /usr/lib -name kactivitymanagerd -type f | head -1); "$K" > /tmp/kact.log 2>&1 &
+sleep 3
 plasmashell > /tmp/plasmashell.log 2>&1 &
 js() { gdbus call --session --dest org.kde.plasmashell --object-path /PlasmaShell --method org.kde.PlasmaShell.evaluateScript "$1"; }
 for _ in $(seq 30); do js 'print(1)' > /dev/null 2>&1 && break; sleep 1; done
