@@ -60,4 +60,4 @@ distro-perfil lado baixo
 distro-perfil relogio cima; js "print(panels().map(function (p) { return p.location; }).join(' '))" | grep -q top || { echo '::error::a hora não voltou para cima'; falhou=1; }
 ver compacto 1 kickoff icontasks; ver arvelix 1 kickoff icontasks
 [ -z "$(distro-perfil extras)" ] || falhou=1
-kill $(jobs -p) 2> /dev/null; exit $falhou
+jobs -p | xargs -r kill 2> /dev/null; exit $falhou
