@@ -1172,6 +1172,16 @@ class Janela(QWidget):
             self.desmarcar(self.g_cor)
             disparar("distro-tema", "--cor", c.name())
 
+    def mudar_atalhos(self, modo):
+        p = QProcess(self)
+
+        def fim(codigo, _e=None):
+            p.deleteLater()
+            if codigo:
+                QMessageBox.information(self, NOME, "Parte dos atalhos só vale depois de sair da sessão e entrar de novo. A escolha já está guardada.")
+        p.finished.connect(fim)
+        p.start("distro-atalhos", [modo])
+
     def aba_mesa(self):
         w, v = self.aba()
         v.addWidget(QLabel("<b>Ícones na área de trabalho</b>"))
@@ -1275,9 +1285,10 @@ class Janela(QWidget):
         v.addSpacing(10)
         v.addWidget(QLabel("<b>Teclado</b>"))
         r = subprocess.run(["sh", "-c", "distro-atalhos qual"], capture_output=True, text=True)
-        opcoes("Atalhos", (("windows", "Iguais ao Windows"), ("plasma", "Do Plasma")), r.stdout.strip() or "plasma", lambda x: disparar("distro-atalhos", x))
-        v.addWidget(fraco("Iguais ao Windows: Win e as setas encaixam a janela e sugerem as outras, Win+R e Win+S procuram e executam, Win+Tab mostra as janelas. "
-                          "Nos dois: Win+Z mostra modelos para dividir a tela, Win+I abre as Configurações, e Ctrl+Shift+Esc, o Monitor do sistema."))
+        opcoes("Atalhos", (("windows", "Iguais ao Windows"), ("plasma", "Do Plasma")), r.stdout.strip() or "plasma", self.mudar_atalhos)
+        v.addWidget(fraco("Iguais ao Windows: Win e as setas encaixam a janela e sugerem as outras, Win+R e Win+S procuram e executam, Win+Tab mostra as janelas, "
+                          "Win+I abre as Configurações, e Ctrl+Shift+Esc, o Monitor do sistema. "
+                          "Nos dois: Win+Z, ou arrastar a janela até o topo, mostra modelos para dividir a tela."))
         v.addSpacing(10)
         b = QPushButton(QIcon.fromTheme("systemsettings"), "Mais opções de aparência")
         b.clicked.connect(lambda: disparar("systemsettings", "kcm_landingpage"))

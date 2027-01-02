@@ -288,7 +288,8 @@ def relatorio():
     teclados = re.findall(r'N: Name="([^"]*)"(?:\n[A-Z]: .*)*?\nH: Handlers=[^\n]*kbd', arquivo("/proc/bus/input/devices"))
     atalhos = arquivo((os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")) + "/kglobalshortcutsrc")
     volume = re.search(r"^decrease_volume=([^,]*)", atalhos, re.M)
-    p += ["", "== Teclado ==", *(teclados or ["não consultado"]), "Tecla de baixar o volume: " + (volume.group(1) if volume else "padrão do Plasma")]
+    p += ["", "== Teclado ==", *(teclados or ["não consultado"]), "Tecla de baixar o volume: " + (volume.group(1) if volume else "padrão do Plasma"),
+          "", "== Atalhos ==", "Escolha: " + (rodar("distro-atalhos", "qual")[1] or "?"), rodar("distro-atalhos", "conferir")[1] or "não consultado"]
     for titulo, cmd in (("Discos", ("df", "-h", "-x", "tmpfs", "-x", "devtmpfs", "-x", "efivarfs", "--output=source,fstype,size,avail,pcent,target")),
                         ("Memória", ("free", "-h")), ("Serviços com falha", ("systemctl", "--failed", "--plain", "--no-legend")),
                         ("Pacotes do Arvelix", ("dpkg-query", "-W", "-f", "${Package} ${Version}\\n", "arvelix-*")),
