@@ -68,7 +68,7 @@ jobs:
           # o componente do Plasma do Debian 13 aceita a opção? Uma propriedade inventada tem de ser recusada
           apt-get install -y -qq --no-install-recommends qml-qt6 qml6-module-org-kde-pipewire qml6-module-qtquick > /dev/null 2>&1
           carrega() { printf 'import QtQuick\nimport org.kde.pipewire as P\nItem { P.PipeWireSourceItem { %s: false }\n Component.onCompleted: { console.log("CARREGOU"); Qt.exit(0) } }\n' "$1" > /tmp/t.qml
-                      QT_QPA_PLATFORM=offscreen QT_LOGGING_TO_CONSOLE=1 timeout 20 /usr/lib/qt6/bin/qml /tmp/t.qml 2>&1 | tail -4; }
+                      QT_QPA_PLATFORM=offscreen QT_LOGGING_TO_CONSOLE=1 timeout 20 /usr/lib/qt6/bin/qml /tmp/t.qml 2>&1 | tail -4 || true; }
           carrega naoExiste | tee /tmp/a; carrega allowDmaBuf | tee /tmp/b
           if grep -q CARREGOU /tmp/a; then echo "::error::o teste não distingue"; exit 1; fi
           grep -q CARREGOU /tmp/b || { echo "::error::este Plasma não conhece allowDmaBuf"; exit 1; }
