@@ -30,7 +30,7 @@ jobs:
         run: |
           git config --global --add safe.directory "$PWD"
           shellcheck -S warning -e SC2044,SC2054 .github/*.sh construir.sh montar-arquivos.sh auto/* config/hooks/normal/* marca/fotos/*.sh sistema/usr/bin/distro-tema sistema/usr/bin/distro-icones sistema/usr/bin/distro-janelas sistema/usr/bin/distro-barra sistema/usr/lib/distro/programa sistema/usr/lib/distro/pacote-local sistema/usr/lib/distro/ajustar-miniaturas pacotes/*.sh pacotes/*/p*inst pacotes/*/postrm
-          python3 -m py_compile sistema/usr/bin/distro-atalhos sistema/usr/bin/distro-bem-vindo sistema/usr/bin/distro-site sistema/usr/bin/distro-procurar sistema/usr/bin/distro-ajuda sistema/usr/bin/distro-windows sistema/usr/lib/distro/empresa sistema/usr/lib/distro/pastas-da-rede sistema/usr/lib/distro/primeiro-login
+          python3 -m py_compile sistema/usr/bin/distro-leve sistema/usr/bin/distro-atalhos sistema/usr/bin/distro-bem-vindo sistema/usr/bin/distro-site sistema/usr/bin/distro-procurar sistema/usr/bin/distro-ajuda sistema/usr/bin/distro-windows sistema/usr/lib/distro/empresa sistema/usr/lib/distro/pastas-da-rede sistema/usr/lib/distro/primeiro-login
           for f in sistema/etc/calamares/settings.conf sistema/etc/calamares/modules/*.conf; do python3 -c "import sys,yaml; yaml.safe_load(open(sys.argv[1]))" "$f"; done
       - uses: actions/cache@v5
         with:
@@ -113,6 +113,15 @@ jobs:
           done
           install -m755 .github/testar-encaixe.sh /tmp/testar-encaixe.sh; useradd -m teste
           su teste -c 'timeout 150 dbus-run-session -- bash /tmp/testar-encaixe.sh'
+      - name: Modo leve, ida e volta
+        shell: bash
+        run: |
+          command -v kwriteconfig6 || apt-get install -y -qq --no-install-recommends libkf6config-bin > /dev/null 2>&1
+          su teste -c 'set -e; export XDG_CONFIG_HOME=/tmp/conf; mkdir -p $XDG_CONFIG_HOME; cd $XDG_CONFIG_HOME
+            kwriteconfig6 --file breezerc --group Common --key ShadowSize ShadowSmall; kwriteconfig6 --file kdeglobals --group KDE --key SingleClick false
+            junta() { cat kdeglobals breezerc kwinrc ksplashrc ksmserverrc klaunchrc 2>/dev/null | grep = | sort; }
+            junta > /tmp/c0; distro-leve ligar; [ "$(distro-leve qual)" = ligado ]; grep -q "AnimationDurationFactor=0" kdeglobals; grep -q ShadowNone breezerc
+            distro-leve desligar; [ "$(distro-leve qual)" = desligado ]; junta > /tmp/c1; diff /tmp/c0 /tmp/c1 && echo "voltou igual"'
       - name: Conferir a vitrine no Flathub
         run: |
           ruins=0

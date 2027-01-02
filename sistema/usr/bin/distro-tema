@@ -79,6 +79,7 @@ janela() {
 aplicar() {
     plasma-apply-lookandfeel -a "distro.$tema.$modo"
     cores; icones; cursor; janela; fundo; barra
+    distro-leve reaplicar 2>/dev/null   # o tema global religa a tela de apresentação
 }
 
 case "$1" in
