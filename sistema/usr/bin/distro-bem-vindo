@@ -1308,11 +1308,21 @@ class Janela(QWidget):
             f.addWidget(b)
         return caixa
 
+    def perguntar(self, texto, sim):
+        """Pergunta com botões em português, mesmo sem as traduções do Qt. O padrão é não fazer nada."""
+        m = QMessageBox(QMessageBox.Icon.Question, NOME, texto, parent=self)
+        b = m.addButton(sim, QMessageBox.ButtonRole.AcceptRole)
+        nao = m.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
+        m.setDefaultButton(nao)
+        m.setEscapeButton(nao)
+        m.exec()
+        return m.clickedButton() is b
+
     def mudar_perfil(self, perfil, tamanho=None):
         """Troca o perfil; devolve falso se a pessoa desistiu."""
         extras = subprocess.run(["sh", "-c", "distro-perfil extras"], capture_output=True, text=True).stdout.split()
-        if extras and QMessageBox.question(
-                self, NOME, f"Você acrescentou {len(extras)} item(ns) à barra de tarefas. A troca monta a barra de novo, e eles saem. Continuar?") != QMessageBox.StandardButton.Yes:
+        if extras and not self.perguntar(("Você acrescentou um item à barra de tarefas. A troca monta a barra de novo, e ele sai." if len(extras) == 1 else
+                                          f"Você acrescentou {len(extras)} itens à barra de tarefas. A troca monta a barra de novo, e eles saem."), "Trocar"):
             atual = self.perfil_atual()[0]
             for g in self.grupos_perfil:
                 for b in g.buttons():
