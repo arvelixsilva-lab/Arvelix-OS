@@ -63,8 +63,10 @@ jobs:
           [ -f $F ] || apt-get install -y -qq --no-install-recommends plasma-desktop-data > /dev/null 2>&1
           apt-get install -y -qq --no-install-recommends ./saida/arvelix-base_*.deb > /dev/null 2>&1   # o passo anterior o removeu
           grep -n allowDmaBuf $F
-          apt-get install -y -qq --reinstall plasma-desktop-data > /dev/null 2>&1; [ "$(grep -c allowDmaBuf $F)" = 1 ]
-          (cd /tmp; apt-get download -qq qml6-module-org-kde-pipewire; dpkg-deb -x qml6-module-org-kde-pipewire_*.deb kp; grep -rq '"allowDmaBuf"' kp)
+          apt-get install -y --reinstall plasma-desktop-data > /tmp/i.log 2>&1 || { tail -20 /tmp/i.log; exit 1; }
+          [ "$(grep -c allowDmaBuf $F)" = 1 ] || { echo "::error::a atualização do Plasma desfez o ajuste"; tail -8 /tmp/i.log; exit 1; }
+          cd /tmp; apt-get download -qq qml6-module-org-kde-pipewire; dpkg-deb -x qml6-module-org-kde-pipewire_*.deb kp
+          grep -rl allowDmaBuf kp || { echo "::error::este Plasma não conhece allowDmaBuf"; find kp -type f; exit 1; }
       - name: Procurar e instalar pela Central
         shell: bash
         run: |
