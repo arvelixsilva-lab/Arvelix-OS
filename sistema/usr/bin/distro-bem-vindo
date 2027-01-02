@@ -15,7 +15,7 @@ import unicodedata
 from pathlib import Path
 
 from PyQt6.QtCore import QPoint, QPointF, QRectF, QProcess, QProcessEnvironment, QRect, QSize, Qt, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPalette, QPixmap
+from PyQt6.QtGui import QColor, QIcon, QImageReader, QLinearGradient, QPainter, QPainterPath, QPalette, QPixmap
 from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
                              QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
@@ -345,7 +345,13 @@ def programas_do_menu():
 def miniatura(caminho, w=250, h=140, raio=10):
     # desenha no tamanho real da tela: em 125% ou 150% a miniatura não fica esticada
     e = max(1.0, QApplication.instance().devicePixelRatio())
-    orig = QPixmap(caminho)
+    # o leitor já reduz a foto enquanto abre: bem mais rápido que abrir inteira e encolher depois
+    leitor = QImageReader(caminho)
+    leitor.setDecideFormatFromContent(True)
+    tam = leitor.size()
+    if tam.isValid():
+        leitor.setScaledSize(tam.scaled(round(w * e), round(h * e), Qt.AspectRatioMode.KeepAspectRatioByExpanding))
+    orig = QPixmap.fromImageReader(leitor)
     saida = QPixmap(round(w * e), round(h * e))
     saida.setDevicePixelRatio(e)
     saida.fill(Qt.GlobalColor.transparent)
@@ -355,7 +361,6 @@ def miniatura(caminho, w=250, h=140, raio=10):
     forma.addRoundedRect(0, 0, w, h, raio, raio)
     p.setClipPath(forma)
     if not orig.isNull():
-        orig = orig.scaled(saida.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
         orig.setDevicePixelRatio(e)
         p.drawPixmap(QPointF((w - orig.width() / e) / 2, (h - orig.height() / e) / 2), orig)
     p.end()
@@ -723,35 +728,46 @@ class Janela(QWidget):
         self.fila, self.agora, self.vitrine = [], None, {}
         self.nomes, self.abrir_deb, self.achados, self.p_busca = {}, {}, [], None
         self.instalados_ = set() if PENDRIVE else self.instalados()
-        self.indice = {}
-        self.pagina("inicio", "Início", "go-home", self.pg_inicio())
+        self.indice, self.por_montar = {}, {}
+        self.cartoes, self.g_fundo, self.win_dev, self.b_lado = {}, None, None, {}
+        self.pagina("inicio", "Início", "go-home", self.pg_inicio)
         if not PENDRIVE:
-            self.pagina("programas", "Programas", "plasmadiscover", *self.pg_programas())
-            self.pagina("sites", "Sites como apps", "internet-web-browser", *self.pg_sites())
-        self.pagina("aparencia", "Aparência", "preferences-desktop-theme-global", self.pg_aparencia())
+            self.pagina("programas", "Programas", "plasmadiscover", self.pg_programas)
+            self.pagina("sites", "Sites como apps", "internet-web-browser", self.pg_sites)
+        self.pagina("aparencia", "Aparência", "preferences-desktop-theme-global", self.pg_aparencia)
         if not PENDRIVE:
-            self.pagina("manutencao", "Drivers e segurança", "security-high", self.pg_manutencao())
-            self.pagina("windows", "Programas do Windows", "application-x-ms-dos-executable", self.pg_windows(exe))
-            self.pagina("trazer", "Trazer do Windows", "folder-download", self.pg_trazer())
-            self.pagina("empresa", "Conectar à empresa", "network-workgroup", *self.pg_empresa())
-            self.pagina("ajuda", "Ajuda", "help-about", self.pg_ajuda())
+            self.pagina("manutencao", "Drivers e segurança", "security-high", self.pg_manutencao)
+            self.pagina("windows", "Programas do Windows", "application-x-ms-dos-executable", lambda: self.pg_windows(exe))
+            self.pagina("trazer", "Trazer do Windows", "folder-download", self.pg_trazer)
+            self.pagina("empresa", "Conectar à empresa", "network-workgroup", self.pg_empresa)
+            self.pagina("ajuda", "Ajuda", "help-about", self.pg_ajuda)
+        self.menu.currentRowChanged.connect(lambda i: self.montar(next(k for k, n in self.indice.items() if n == i)))
         self.menu.currentRowChanged.connect(self.paginas.setCurrentIndex)
         self.menu.currentRowChanged.connect(self.abriu_pagina)
         self.ir("windows" if exe is not None and not PENDRIVE else pagina if pagina in self.indice else "inicio")
         QTimer.singleShot(300, self.ver_situacao)
 
-    def pagina(self, chave, nome, icone, conteudo, rodape=None, topo=None):
-        """Conteúdo com rolagem; o topo e o rodapé, quando existem, ficam parados."""
+    def pagina(self, chave, nome, icone, fazer):
+        """Põe a página no menu. Ela só é montada quando alguém entra: a janela abre sem esperar por todas."""
         self.indice[chave] = self.paginas.count()
-        item = QListWidgetItem(QIcon.fromTheme(icone), nome)
-        self.menu.addItem(item)
+        self.menu.addItem(QListWidgetItem(QIcon.fromTheme(icone), nome))
+        fora = QWidget()
+        fora.setObjectName("fixo")
+        self.paginas.addWidget(fora)
+        self.por_montar[chave] = (fora, fazer)
+
+    def montar(self, chave):
+        """Conteúdo com rolagem; o topo e o rodapé, quando existem, ficam parados."""
+        if chave not in self.por_montar:
+            return
+        fora, fazer = self.por_montar.pop(chave)
+        partes = fazer()
+        conteudo, rodape, topo = (*partes, None, None)[:3] if isinstance(partes, tuple) else (partes, None, None)
         rol = QScrollArea()
         rol.setWidgetResizable(True)
         rol.setFrameShape(QFrame.Shape.NoFrame)
         rol.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         rol.setWidget(conteudo)
-        fora = QWidget()
-        fora.setObjectName("fixo")
         g = QVBoxLayout(fora)
         g.setContentsMargins(0, 0, 0, 0)
         g.setSpacing(0)
@@ -761,7 +777,6 @@ class Janela(QWidget):
         if rodape:
             rodape.layout().setContentsMargins(34, 10, 34, 14)
             g.addWidget(rodape)
-        self.paginas.addWidget(fora)
 
     def mudar_modo_central(self, modo):
         """Guarda a escolha e reabre a Central na mesma página."""
@@ -1035,17 +1050,26 @@ class Janela(QWidget):
         abas.setExpanding(False)
         v.addWidget(abas)
         paginas = []
-        for nome, icone, conteudo in (("Temas", "preferences-desktop-theme-global", self.aba_temas()),
-                                      ("Papel de parede", "preferences-desktop-wallpaper", self.aba_fundo()),
-                                      ("Cores e ícones", "preferences-desktop-color", self.aba_cores()),
-                                      ("Barra e janelas", "preferences-system-windows", self.aba_barra()),
-                                      ("Área de trabalho", "user-desktop", self.aba_mesa())):
+        for nome, icone, fazer in (("Temas", "preferences-desktop-theme-global", self.aba_temas),
+                                      ("Papel de parede", "preferences-desktop-wallpaper", self.aba_fundo),
+                                      ("Cores e ícones", "preferences-desktop-color", self.aba_cores),
+                                      ("Barra e janelas", "preferences-system-windows", self.aba_barra),
+                                      ("Área de trabalho", "user-desktop", self.aba_mesa)):
             abas.addTab(QIcon.fromTheme(icone), nome)
-            conteudo.setVisible(not paginas)
-            paginas.append(conteudo)
-            v.addWidget(conteudo)
+            paginas.append([fazer, None])
+        lugar = QVBoxLayout()
+        v.addLayout(lugar)
+
+        def abrir(i):
+            if paginas[i][1] is None:
+                paginas[i][1] = paginas[i][0]()
+                lugar.addWidget(paginas[i][1])
+            for k, (_f, p) in enumerate(paginas):
+                if p is not None:
+                    p.setVisible(k == i)
+        abrir(0)
         self.abas_aparencia = abas
-        abas.currentChanged.connect(lambda i: [p.setVisible(k == i) for k, p in enumerate(paginas)])
+        abas.currentChanged.connect(abrir)
         v.addStretch()
         return w
 
@@ -1144,7 +1168,7 @@ class Janela(QWidget):
             self.mudar_fundo(arq)
 
     def mudar_fundo(self, arq, modo=None):
-        if arq == "tema" or not self.g_fundo.checkedButton():
+        if arq == "tema" or not (self.g_fundo and self.g_fundo.checkedButton()):
             self.desmarcar(self.g_fundo)
         if modo and not self.auto and modo != self.modo:
             self.mostrar_modo(modo)
@@ -1152,6 +1176,8 @@ class Janela(QWidget):
 
     @staticmethod
     def desmarcar(grupo):
+        if grupo is None:       # a aba dele ainda não foi aberta
+            return
         grupo.setExclusive(False)
         for b in grupo.buttons():
             b.setChecked(False)
@@ -1328,6 +1354,9 @@ class Janela(QWidget):
                 for b in g.buttons():
                     b.setChecked(b.property("perfil") == atual)
             return False
+        antes = self.perfil_atual()[0]
+        if self.b_lado and (perfil == "dock" or antes == "dock"):     # o distro-perfil troca o lado dos botões junto
+            self.b_lado["esquerda" if perfil == "dock" else "direita"].setChecked(True)
         self.perfil, self.tamanho = perfil, tamanho or self.perfil_atual()[1]
         disparar("distro-perfil", self.perfil, self.tamanho)
         for g in self.grupos_perfil:
@@ -1347,9 +1376,9 @@ class Janela(QWidget):
             r = QLabel(rotulo)
             r.setMinimumWidth(190)
             h.addWidget(r)
-            g = QButtonGroup(self)
+            g, botoes = QButtonGroup(self), {}
             for chave, nome in itens:
-                b = QPushButton(nome)
+                b = botoes[chave] = QPushButton(nome)
                 b.setCheckable(True)
                 b.setChecked(chave == atual)
                 b.setMinimumWidth(80)
@@ -1358,6 +1387,7 @@ class Janela(QWidget):
                 h.addWidget(b)
             h.addStretch()
             v.addLayout(h)
+            return botoes
 
         v.addSpacing(4)
         opcoes("Tamanho da barra", (("pequena", "Pequena"), ("normal", "Normal"), ("grande", "Grande")), self.tamanho, lambda t: self.mudar_perfil(self.perfil if self.perfil != "antigo" else "dock", t))
@@ -1368,7 +1398,7 @@ class Janela(QWidget):
         v.addSpacing(10)
         v.addWidget(QLabel("<b>Janelas</b>"))
         r = subprocess.run(["kreadconfig6", "--file", "kwinrc", "--group", "org.kde.kdecoration2", "--key", "ButtonsOnLeft"], capture_output=True, text=True)
-        opcoes("Botões de fechar e minimizar", (("direita", "À direita"), ("esquerda", "À esquerda")), "esquerda" if "X" in r.stdout else "direita",
+        self.b_lado = opcoes("Botões de fechar e minimizar", (("direita", "À direita"), ("esquerda", "À esquerda")), "esquerda" if "X" in r.stdout else "direita",
                lambda x: disparar("distro-janelas", x))
         bordas = [("padrao", "Padrão")] + [(x, n) for x, n in (("Arvelix", "Arvelix"), ("Arvelix-Pontos", "Pontos"), ("Arvelix-Fina", "Fina"), ("Arvelix-Neon", "Neon"))
                                            if Path("/usr/share/aurorae/themes", x + "-claro").is_dir()]
@@ -1532,6 +1562,7 @@ class Janela(QWidget):
             return
         ident, o_que = self.fila.pop(0)
         self.agora = ident
+        self.montar("programas")    # o andamento aparece lá, mesmo para quem instala pelo Início
         nome = self.nome_de(ident)
         self.pintar(ident)
         cmd = ["flatpak", "install", "--system", "--noninteractive", "-y", "flathub", ident] if o_que == "instalar" else \
@@ -2015,6 +2046,7 @@ class Janela(QWidget):
 
     def mudar_leve(self, ligar=None):
         ligar = not self.leve() if ligar is None else ligar
+        self.montar("manutencao")   # o convite do Início também chama
         self.b_leve.setEnabled(False)
         p = QProcess(self)
 
