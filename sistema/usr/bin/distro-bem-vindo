@@ -388,7 +388,7 @@ def amostra_icones(pasta, w=196, h=110):
 PERFIS = (("arvelix", "Arvelix", "Ícones à esquerda e menu com favoritos"),
           ("classico", "Clássico", "Nomes das janelas na barra e menu em lista"),
           ("moderno", "Moderno", "Ícones e menu no centro"),
-          ("dock", "Dock", "Barra em cima, programas embaixo e botões à esquerda"),
+          ("dock", "Dock", "Menu e programas embaixo, data e hora em cima e botões à esquerda"),
           ("compacto", "Compacto", "Barra fina, para notebook e tela pequena"))
 
 
@@ -412,11 +412,11 @@ def miniatura_perfil(perfil, w=196, h=110):
     t, folga = a * .68, a * .16
     if perfil == "dock":
         ret(0, 0, w, 11 * k, barra)
-        logo(5 * k, 2 * k, 7 * k)
         ret(w - 34 * k, 4 * k, 28 * k, 3 * k, "#8a94a3", 1.5)
-        larg = len(cores) * 17 * k + 7 * k
+        larg = (len(cores) + 1) * 17 * k + 7 * k
         ret((w - larg) / 2, h - 25 * k, larg, 20 * k, barra, 6 * k)
-        for i, c in enumerate(cores):
+        logo((w - larg) / 2 + 6 * k, h - 21 * k, 12 * k)
+        for i, c in enumerate(cores, 1):
             ret((w - larg) / 2 + 6 * k + i * 17 * k, h - 21 * k, 12 * k, 12 * k, c, 3 * k)
         for i, c in enumerate(("#ef5f57", "#f5bd2f", "#2bc24c")):
             ret(57 * k + i * 6 * k, 29 * k, 4 * k, 4 * k, c, 2 * k)

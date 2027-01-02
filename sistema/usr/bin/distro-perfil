@@ -86,7 +86,6 @@ var b;
 if (perfil == 'dock') {
     b = painel('topo', 'top', 1.7);
     b.floating = false;
-    menu(b, 'kickoff');
     espaco(b, true);
     por(b, 'systemtray');
     por(b, 'digitalclock', { showDate: true, dateDisplayFormat: 1, autoFontAndSize: false, fontFamily: 'Inter', fontSize: 10, fontWeight: 400 }, 'Appearance');
@@ -94,6 +93,7 @@ if (perfil == 'dock') {
     b.alignment = 'center';
     b.lengthMode = 'fit';
     b.floating = true;
+    menu(b, 'kickoff');     // junto dos programas: em cima ficava fora de mão
     por(b, 'icontasks', { launchers: fixos, fill: false });
     por(b, 'trash');
 } else {
