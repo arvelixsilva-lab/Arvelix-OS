@@ -1,0 +1,22 @@
+name: Experimento
+on: pull_request
+permissions: {contents: read}
+jobs:
+  som:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          set +e +o pipefail; sudo apt-get update -qq; sudo apt-get install -y -qq --no-install-recommends pipewire pipewire-pulse wireplumber >/dev/null 2>&1
+          wget -q -O /tmp/i.deb https://iriun.com/iriunwebcam-2.9.4.deb; mkdir /tmp/x; dpkg-deb -x /tmp/i.deb /tmp/x
+          L=usr/lib/x86_64-linux-gnu/spa-0.2/iriunaudio; C=usr/share/pipewire/pipewire.conf.d
+          sudo mkdir -p /$L /$C; sudo install -m755 /tmp/x/$L/*.so /$L/; sudo install -m644 /tmp/x/$C/*.conf /$C/
+          sudo useradd -m sddm; sudo useradd -m andre
+          u() { sudo systemctl --user -M "$1@" "${@:2}"; }
+          estado() { for q in sddm andre; do for s in pipewire pipewire-pulse wireplumber; do echo "$q $s: $(u $q is-active $s.service)"; done; done; ls -l /dev/shm | tail -n +2; }
+          liga() { sudo rm -f /dev/shm/A8*; for q in sddm andre; do sudo loginctl enable-linger $q; sleep 4; u $q start pipewire.service; sleep 3; done; sleep 4; }
+          echo == ANTES; liga; estado; sudo journalctl _UID=$(id -u andre) -n 4 --no-pager -o cat
+          sudo loginctl disable-linger sddm andre; sleep 1; sudo systemctl stop user@$(id -u sddm) user@$(id -u andre); sleep 2
+          for d in sistema/usr/lib/systemd/user/{pipewire,wireplumber}*.d; do sudo cp -r $d /usr/lib/systemd/user/; done; ls -d /usr/lib/systemd/user/*.d
+          echo == DEPOIS; liga; estado; u sddm status pipewire.service --no-pager | head -6; u andre --failed --no-pager | head
