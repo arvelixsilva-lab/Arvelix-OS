@@ -1,0 +1,124 @@
+#!/usr/bin/python3
+"""Modo leve, para computador antigo ou máquina virtual: menos efeitos e menos trabalho em segundo plano.
+
+distro-leve ligar       guarda como estava e corta o que pesa
+distro-leve desligar    devolve cada ajuste ao que era
+distro-leve qual        ligado ou desligado
+distro-leve reaplicar   depois de trocar de tema, que devolve alguns ajustes ao padrão
+distro-leve sugerir     diz por que este computador se beneficiaria; nada, se não for o caso
+
+Não mexe em nada do sistema, só na conta de quem usa. Atualizações, segurança e backup continuam iguais.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+GUARDADO = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "arvelix-leve.json"
+# arquivo, grupo, chave, valor no modo leve
+AJUSTES = (
+    ("kdeglobals", "KDE", "AnimationDurationFactor", "0"),              # janelas e menus abrem na hora
+    ("kwinrc", "Plugins", "blurEnabled", "false"),                      # desfoque por trás da barra e dos menus
+    ("kwinrc", "Plugins", "contrastEnabled", "false"),
+    ("breezerc", "Common", "ShadowSize", "ShadowNone"),
+    ("klaunchrc", "BusyCursorSettings", "Bouncing", "false"),
+    ("ksplashrc", "KSplash", "Engine", "none"),                         # entra direto, sem a tela de apresentação
+    ("ksmserverrc", "General", "loginMode", "emptySession"),            # não reabre tudo o que estava aberto
+    ("baloofilerc", "Basic Settings", "Indexing-Enabled", "false"),     # leitura de todos os arquivos para a busca por conteúdo
+)
+
+
+def rodar(*cmd, tempo=15):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=tempo)
+    except (OSError, subprocess.TimeoutExpired):
+        return subprocess.CompletedProcess(cmd, 1, "", "")
+
+
+def do_usuario(arq, grupo, chave):
+    """O valor escrito por esta conta, ou None. O padrão do sistema não conta: ele volta sozinho ao apagar a chave."""
+    try:
+        linhas = (GUARDADO.parent / arq).read_text().splitlines()
+    except OSError:
+        return None
+    atual = ""
+    for x in linhas:
+        if x.startswith("["):
+            atual = x.strip()
+        elif atual == f"[{grupo}]" and "=" in x and re.sub(r"\[.*?\]$", "", x.split("=", 1)[0]).strip() == chave:
+            return x.split("=", 1)[1]
+    return None
+
+
+def escrever(arq, grupo, chave, valor):
+    base = ["kwriteconfig6", "--notify", "--file", arq, "--group", grupo, "--key", chave]
+    return rodar(*base, *(["--delete", ""] if valor is None else [valor])).returncode == 0
+
+
+def avisar(indexar):
+    """indexar: True liga, False desliga, None deixa como está"""
+    rodar("gdbus", "call", "--session", "--dest", "org.kde.KWin", "--object-path", "/KWin", "--method", "org.kde.KWin.reconfigure")
+    # garante que o efeito saia ou volte já, sem esperar a próxima entrada
+    for efeito in ("blur", "contrast"):
+        fora = do_usuario("kwinrc", "Plugins", efeito + "Enabled") == "false"
+        rodar("gdbus", "call", "--session", "--dest", "org.kde.KWin", "--object-path", "/Effects",
+              "--method", "org.kde.kwin.Effects." + ("unloadEffect" if fora else "loadEffect"), efeito)
+    if indexar is not None and shutil.which("balooctl6"):
+        rodar("balooctl6", "enable" if indexar else "disable")
+
+
+def motivos():
+    m = []
+    try:
+        mem = int(re.search(r"MemTotal:\s+(\d+)", Path("/proc/meminfo").read_text()).group(1)) / 1048576
+        if mem < 4.5:
+            m.append(f"tem {mem:.0f} GB de memória")
+    except (OSError, AttributeError):
+        pass
+    if (os.cpu_count() or 4) <= 2:
+        m.append("tem processador de poucos núcleos")
+    info = rodar("gdbus", "call", "--session", "--dest", "org.kde.KWin", "--object-path", "/KWin", "--method", "org.kde.KWin.supportInformation").stdout
+    if re.search(r"llvmpipe|softpipe|Compositing Type: QPainter", info):
+        m.append("está sem aceleração de vídeo")
+    return m
+
+
+def main():
+    a = sys.argv[1] if len(sys.argv) == 2 else ""
+    ligado = GUARDADO.exists()
+    if a == "qual":
+        print("ligado" if ligado else "desligado")
+    elif a == "sugerir":
+        if not ligado:
+            print(" e ".join(filter(None, [", ".join(motivos()[:-1]), *motivos()[-1:]])))
+    elif a == "ligar" or (a == "reaplicar" and ligado):
+        if not ligado:
+            antes = [[*x[:3], do_usuario(*x[:3])] for x in AJUSTES]
+            GUARDADO.parent.mkdir(parents=True, exist_ok=True)
+            GUARDADO.write_text(json.dumps(antes, indent=1) + "\n")
+        certo = all([escrever(*x) for x in AJUSTES])
+        avisar(False)
+        return 0 if certo else 1
+    elif a == "desligar":
+        if ligado:
+            try:
+                antes = json.loads(GUARDADO.read_text())
+            except ValueError:
+                antes = [[*x[:3], None] for x in AJUSTES]
+            certo = all([escrever(*x) for x in antes])
+            # quem já tinha desligado a busca por conteúdo continua com ela desligada
+            avisar(None if any(x[2] == "Indexing-Enabled" and x[3] == "false" for x in antes) else True)
+            if not certo:
+                return 1
+            GUARDADO.unlink()
+    elif a != "reaplicar":
+        print(__doc__, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

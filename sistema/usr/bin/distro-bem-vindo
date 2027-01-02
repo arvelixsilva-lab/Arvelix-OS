@@ -842,6 +842,10 @@ class Janela(QWidget):
             f.addWidget(self.recursos)
         f.addStretch()
         v.addWidget(faixa)
+        if not PENDRIVE:
+            self.v_leve = QVBoxLayout()     # o convite do modo leve, só em computador que precisa
+            v.addLayout(self.v_leve)
+            QTimer.singleShot(1500, self.convite_leve)
 
         grade = QGridLayout()
         grade.setSpacing(12)
@@ -1881,6 +1885,61 @@ class Janela(QWidget):
         self.busca.setText("Bottles")
 
     # ------------------------------------------------------ Drivers/segurança
+    def convite_leve(self):
+        if (MARCA.parent / "arvelix-leve.nao").exists():
+            return
+        p = QProcess(self)
+
+        def chegou(*_):
+            motivo = bytes(p.readAllStandardOutput()).decode(errors="replace").strip()
+            p.deleteLater()
+            if not motivo:
+                return
+            q = QFrame()
+            q.setObjectName("cartao")
+            h = QHBoxLayout(q)
+            h.setContentsMargins(16, 12, 16, 12)
+            t = QLabel(f"<b>Deixe o computador mais rápido</b><br>Ele {html.escape(motivo)}. O modo leve corta efeitos visuais e trabalho em segundo plano.")
+            t.setWordWrap(True)
+            h.addWidget(t, 1)
+            nao, sim = QPushButton("Agora não"), QPushButton("Ligar modo leve")
+            sim.setObjectName("principal")
+
+            def recusar():
+                (MARCA.parent / "arvelix-leve.nao").touch()
+                q.hide()
+
+            def aceitar():
+                q.hide()
+                self.mudar_leve(True)
+            nao.clicked.connect(recusar)
+            sim.clicked.connect(aceitar)
+            h.addWidget(nao)
+            h.addWidget(sim)
+            self.v_leve.addWidget(q)
+        p.finished.connect(chegou)
+        p.start("distro-leve", ["sugerir"])
+
+    @staticmethod
+    def leve():
+        r = subprocess.run(["sh", "-c", "distro-leve qual"], capture_output=True, text=True)
+        return r.stdout.strip() == "ligado"
+
+    def mudar_leve(self, ligar=None):
+        ligar = not self.leve() if ligar is None else ligar
+        self.b_leve.setEnabled(False)
+        p = QProcess(self)
+
+        def fim(codigo, _e=None):
+            p.deleteLater()
+            self.b_leve.setEnabled(True)
+            self.b_leve.setText("Desligar" if self.leve() else "Ligar")
+            self.t_man.rotulo.setText("Não deu para mudar o modo leve. Tente de novo." if codigo else
+                                      "Modo leve ligado. O ganho completo vem na próxima vez que você entrar." if ligar else
+                                      "Modo leve desligado. Os efeitos voltaram a ser como eram.")
+        p.finished.connect(fim)
+        p.start("distro-leve", ["ligar" if ligar else "desligar"])
+
     def pg_manutencao(self):
         w, v = self.folha()
         v.addWidget(titulo("Drivers e segurança"))
@@ -1891,6 +1950,8 @@ class Janela(QWidget):
                        "Se o sistema não ligar, aperte F4 várias vezes ao iniciar e escolha um ponto no menu.", "Abrir", lambda: disparar("timeshift-launcher"))
         else:
             self.linha(v, "edit-undo", "Pontos de restauração", "Neste computador eles precisam ser configurados: abra e siga o assistente.", "Configurar", lambda: disparar("timeshift-launcher"))
+        self.b_leve = self.linha(v, "preferences-system-performance", "Modo leve", "Para computador antigo ou máquina virtual. Tira animações, transparências e sombras, entra direto na área de trabalho "
+                                 "e para de ler os arquivos para a busca: o menu iniciar deixa de achar arquivos, mas o Dolphin continua procurando pelo nome.", "Desligar" if self.leve() else "Ligar", lambda: self.mudar_leve())
         self.linha(v, "document-save", "Backup dos seus arquivos", "Ponto de restauração não é backup. Copie o que é importante para um HD externo ou para a nuvem.", "Abrir arquivos", lambda: disparar("dolphin"))
         ligado = self.compartilhando()
         self.b_comp = self.linha(v, "folder-network", "Compartilhar pastas na rede", self.texto_comp(ligado),
