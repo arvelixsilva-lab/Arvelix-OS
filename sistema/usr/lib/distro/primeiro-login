@@ -14,6 +14,10 @@ def conta_nova():
     """Como no Windows, conta nova já vem com a Lixeira e com os mesmos atalhos de teclado. Quem já usava o sistema, ou tirou o ícone, não o recebe de volta."""
     visto = CONF / "arvelix-icones"
     if visto.exists():
+        for _ in range(4):      # o que uma atualização trouxe de novo para os atalhos
+            time.sleep(6)
+            if subprocess.run(["distro-atalhos", "reaplicar"], stderr=subprocess.DEVNULL).returncode == 0:
+                break
         return
     try:
         nova = time.time() - (Path.home() / ".bash_logout").stat().st_ctime < 86400

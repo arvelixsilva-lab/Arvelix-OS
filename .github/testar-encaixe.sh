@@ -33,10 +33,14 @@ tecla() { # teclas, sinal esperado
 falhou=0
 xdotool mousemove 400 400 click 1; sleep 1
 gdbus call --session --dest org.kde.kglobalaccel --object-path /kglobalaccel --method org.kde.KGlobalAccel.allComponents
-gdbus call --session --dest org.kde.kglobalaccel --object-path /component/arvelix_atalhos_desktop --method org.kde.kglobalaccel.Component.allShortcutInfos
+distro-atalhos conferir
 tecla super+z "Arvelix Modelos"; tecla super+z "Arvelix Modelos"
 tecla super+Left "Arvelix Esquerda"; tecla super+Up "Arvelix Cima"
-tecla super+i Configuracoes; tecla ctrl+shift+Escape Tarefas
+abre() { # teclas, marca que o programa de mentira deixa
+    rm -f "/tmp/abriu-$2"; xdotool key "$1"; sleep 4
+    if [ -e "/tmp/abriu-$2" ]; then echo "tecla $1: abriu $2"; else echo "::error::$1 não abriu $2"; falhou=1; fi
+}
+abre super+i config; abre ctrl+shift+Escape monitor
 [ $falhou = 0 ] || exit 1
 if grep -a 'arvelix-encaixe.*\(Error\|error\|is not\)' /tmp/kwin.log; then exit 1; fi
 kill %1 %2 2> /dev/null; exit 0

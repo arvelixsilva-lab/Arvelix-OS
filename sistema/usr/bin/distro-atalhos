@@ -3,7 +3,9 @@
 
 distro-atalhos windows    iguais aos do Windows
 distro-atalhos plasma     devolve os do Plasma
-distro-atalhos qual       diz qual está valendo
+distro-atalhos qual       diz qual foi escolhido
+distro-atalhos reaplicar  na entrada da sessão, completa o que uma atualização trouxe de novo
+distro-atalhos conferir   mostra quem atende cada tecla, para o relatório
 
 Só mexe nos que diferem. Volume, mídia, brilho, Win+E, Win+V, Win+L, Win+D e Alt+Tab já são iguais nos dois.
 """
@@ -11,9 +13,12 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ESCOLHA = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "arvelix-atalhos"
+VERSAO = "2"        # muda quando a tabela muda
+CTRL_SHIFT, ESC = 0x06000000, 0x01000000
 META, TAB, ESQUERDA, CIMA, DIREITA, BAIXO = 0x10000000, 0x01000001, 0x01000012, 0x01000013, 0x01000014, 0x01000015
 # componente, ação, teclas a tirar, teclas a somar às que o Plasma define. Quem perde a tecla vem antes de quem a recebe.
 TABELA = (
@@ -27,6 +32,10 @@ TABELA = (
     ("kwin", "Window Quick Tile Bottom", (META | BAIXO,), ()),
     ("kwin", "Walk Through Windows", (META | TAB,), ()),
     ("org.kde.krunner.desktop", "_launch", (), (META | ord("R"), META | ord("S"), META | ord("Q"))),
+    ("arvelix-atalhos.desktop", "Tarefas", (CTRL_SHIFT | ESC,), ()),          # da versão anterior
+    ("arvelix-atalhos.desktop", "Configuracoes", (META | ord("I"),), ()),
+    ("org.kde.plasma-systemmonitor.desktop", "_launch", (), (CTRL_SHIFT | ESC,)),
+    ("systemsettings.desktop", "_launch", (), (META | ord("I"),)),
     # estas quatro são da extensão arvelix-encaixe
     ("kwin", "Arvelix Esquerda", (), (META | ESQUERDA,)),
     ("kwin", "Arvelix Direita", (), (META | DIREITA,)),
@@ -63,21 +72,65 @@ def por(componente, acao, tirar, somar):
     return all(t in agora for t in somar)
 
 
+def escolha():
+    """(modo, versão da tabela que foi aplicada por inteiro)"""
+    try:
+        x = ESCOLHA.read_text().split()
+    except OSError:
+        x = []
+    return x[0] if x else "plasma", x[1] if len(x) > 1 else "0"
+
+
+def extensao():
+    """Liga a divisão de tela sem precisar sair da sessão, caso ela tenha chegado numa atualização."""
+    def tem():
+        r = subprocess.run(["gdbus", "call", "--session", "--dest", "org.kde.kglobalaccel", "--object-path", "/component/kwin",
+                            "--method", "org.kde.kglobalaccel.Component.shortcutNames"], capture_output=True, text=True, timeout=10)
+        return "Arvelix Modelos" in r.stdout
+    if tem():
+        return True
+    subprocess.run(["gdbus", "call", "--session", "--dest", "org.kde.KWin", "--object-path", "/KWin", "--method", "org.kde.KWin.reconfigure"],
+                   capture_output=True, timeout=10)
+    for _ in range(10):
+        time.sleep(0.5)
+        if tem():
+            return True
+    return False
+
+
+def conferir():
+    for nome, tecla in (("Win+Z", META | ord("Z")), ("Win+seta esquerda", META | ESQUERDA), ("Win+R", META | ord("R")), ("Win+I", META | ord("I")),
+                        ("Ctrl+Shift+Esc", CTRL_SHIFT | ESC), ("Baixar volume", 0x01000070)):
+        r = subprocess.run(["gdbus", "call", "--session", "--dest", "org.kde.kglobalaccel", "--object-path", "/kglobalaccel",
+                            "--method", "org.kde.KGlobalAccel.getGlobalShortcutsByKey", str(tecla)], capture_output=True, text=True, timeout=10)
+        dono = re.search(r"\('([^']*)', (?:'[^']*'|\"[^\"]*\"), '([^']*)'", r.stdout)
+        print(f"{nome}: " + (f"{dono.group(2)} / {dono.group(1)}" if dono else "ninguém"))
+
+
 def main():
     a = sys.argv[1:]
+    modo, versao = escolha()
     if a == ["qual"]:
-        print(ESCOLHA.read_text().strip() if ESCOLHA.exists() else "plasma")
+        print(modo)
         return 0
+    if a == ["conferir"]:
+        conferir()
+        return 0
+    if a == ["reaplicar"]:
+        if modo != "windows" or versao == VERSAO:
+            return 0
+        a = ["windows"]
     if a not in (["windows"], ["plasma"]):
         print(__doc__, file=sys.stderr)
         return 2
     windows = a == ["windows"]
+    pronta = extensao() or not windows
     # na volta, a ordem se inverte: solta a tecla de quem a ganhou antes de devolvê-la
     certo = all([por(c, n, t if windows else (), m if windows else ()) for c, n, t, m in (TABELA if windows else reversed(TABELA))])
-    if certo:
-        ESCOLHA.parent.mkdir(parents=True, exist_ok=True)
-        ESCOLHA.write_text(a[0] + "\n")
-    return 0 if certo else 1
+    # a escolha fica guardada mesmo incompleta: a próxima entrada termina o serviço
+    ESCOLHA.parent.mkdir(parents=True, exist_ok=True)
+    ESCOLHA.write_text(f"{a[0]} {VERSAO if certo and pronta else 0}\n")
+    return 0 if certo and pronta else 1
 
 
 if __name__ == "__main__":

@@ -91,6 +91,10 @@ jobs:
         run: |
           apt-get install -y -qq --no-install-recommends kwin-wayland kcalc xvfb xdotool dbus dbus-bin libglib2.0-bin qt6-wayland qml6-module-org-kde-kirigami > /tmp/i.log 2>&1 || { tail -20 /tmp/i.log; exit 1; }
           cp /usr/bin/kwin_wayland /tmp/k; mv /tmp/k /usr/bin/kwin_wayland   # a cópia perde a permissão especial, que o contêiner não aceita
+          for x in 'systemsettings config Tools' 'org.kde.plasma-systemmonitor monitor Meta+Esc'; do
+            set -- $x; printf '[Desktop Entry]\nType=Application\nName=%s\nExec=touch /tmp/abriu-%s\nX-KDE-Shortcuts=%s\n' "$2" "$2" "$3" > "/usr/share/applications/$1.desktop"
+            cp "/usr/share/applications/$1.desktop" /usr/share/kglobalaccel/
+          done
           install -m755 .github/testar-encaixe.sh /tmp/testar-encaixe.sh; useradd -m teste
           su teste -c 'timeout 150 dbus-run-session -- bash /tmp/testar-encaixe.sh'
       - name: Conferir a vitrine no Flathub

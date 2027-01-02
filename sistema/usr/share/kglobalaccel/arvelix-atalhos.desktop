@@ -3,17 +3,7 @@ Type=Application
 Name=Atalhos do Arvelix
 Exec=distro-bem-vindo
 Icon=distro-logo
-Actions=Configuracoes;Tarefas;Email;Navegador;Arquivos;
-
-[Desktop Action Configuracoes]
-Name=Abrir as Configurações
-Exec=systemsettings
-X-KDE-Shortcuts=Meta+I
-
-[Desktop Action Tarefas]
-Name=Abrir o Monitor do sistema
-Exec=plasma-systemmonitor
-X-KDE-Shortcuts=Ctrl+Shift+Esc
+Actions=Email;Navegador;Arquivos;
 
 [Desktop Action Email]
 Name=Tecla de e-mail
