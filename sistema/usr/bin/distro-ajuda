@@ -87,6 +87,10 @@ def t_som():
     cod, s = rodar("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@")
     if cod == 127:
         return res("info", "Não consegui consultar o som.")
+    if (cod or "Volume" not in s) and rodar("systemctl", "--user", "is-active", "pipewire")[1].strip() != "active":
+        fora = som_de_fora()
+        return res("erro", "O serviço de som parou e não está conseguindo subir." + (f" Estes programas mexem nele, e um deles pode ser a causa: {', '.join(fora)}." if fora else "") +
+                   " Reinicie o som; se não resolver, reinicie o computador.", "som-reiniciar", "Reiniciar o som")
     if cod or "Volume" not in s:
         return res("erro", "Nenhuma saída de som está ativa. Reinicie o som; se não resolver, confira a caixa ou o fone.", "som-reiniciar", "Reiniciar o som")
     saida = re.search(r'node\.description = "([^"]+)"', rodar("wpctl", "inspect", "@DEFAULT_AUDIO_SINK@")[1])
@@ -98,6 +102,16 @@ def t_som():
     if "MUTED" in s or v < 5:
         return res("aviso", ("O som está mudo." if "MUTED" in s else f"O volume está em {v}%.") + onde, "som-mudo", "Ligar o som")
     return res("ok", f"Volume em {v}%.{onde}", "som-teste", "Tocar um som")
+
+
+def som_de_fora():
+    """Pacotes de outros programas que põem configuração no serviço de som"""
+    nomes = set()
+    for arq in glob.glob("/usr/share/pipewire/*.conf.d/*.conf") + glob.glob("/etc/pipewire/*.conf.d/*.conf"):
+        dono = rodar("dpkg", "-S", arq)[1].split(":")[0].strip()
+        if re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", dono) and not dono.startswith(("pipewire", "libpipewire", "wireplumber")):
+            nomes.add(dono)
+    return sorted(nomes)
 
 
 def t_impressora():
@@ -197,6 +211,8 @@ def consertar(o_que):
     if o_que == "som-teste":
         return tocar()
     if o_que == "som-reiniciar":
+        # depois de várias quedas seguidas o systemd desiste, e só volta a tentar com isto
+        rodar("systemctl", "--user", "reset-failed")
         cod = rodar("systemctl", "--user", "restart", "pipewire", "pipewire-pulse", "wireplumber", limite=30)[0]
         time.sleep(3)
         return cod
