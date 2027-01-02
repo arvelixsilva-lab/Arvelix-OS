@@ -1,0 +1,7 @@
+#!/bin/sh
+# Miniaturas da barra de tarefas. Sem aceleração 3D (máquina virtual, placa antiga), o caminho DMA-BUF do Mesa embaralha
+# a imagem (bugs.kde.org 507746). Pela memória comum a miniatura sai certa, e o custo é pequeno num quadro desse tamanho.
+# Roda na instalação e sempre que o Plasma atualiza esse arquivo. Se um Plasma futuro já trouxer a opção, não faz nada.
+F=${1:-/usr/share/plasma/plasmoids/org.kde.plasma.taskmanager/contents/ui/PipeWireThumbnail.qml}
+[ -f "$F" ] && ! grep -q allowDmaBuf "$F" && grep -q '^ *nodeId: waylandItem.nodeId' "$F" || exit 0
+sed 's/^\( *\)nodeId: waylandItem.nodeId/&\n\1allowDmaBuf: false \/\/ arvelix/' "$F" > "$F.arvelix" && chmod 644 "$F.arvelix" && mv "$F.arvelix" "$F"

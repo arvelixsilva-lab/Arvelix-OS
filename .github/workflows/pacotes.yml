@@ -29,7 +29,7 @@ jobs:
       - name: Conferir os scripts
         run: |
           git config --global --add safe.directory "$PWD"
-          shellcheck -S warning -e SC2044,SC2054 .github/*.sh construir.sh montar-arquivos.sh auto/* config/hooks/normal/* marca/fotos/*.sh sistema/usr/bin/distro-tema sistema/usr/bin/distro-icones sistema/usr/bin/distro-janelas sistema/usr/bin/distro-barra sistema/usr/lib/distro/programa sistema/usr/lib/distro/pacote-local pacotes/*.sh pacotes/*/p*inst pacotes/*/postrm
+          shellcheck -S warning -e SC2044,SC2054 .github/*.sh construir.sh montar-arquivos.sh auto/* config/hooks/normal/* marca/fotos/*.sh sistema/usr/bin/distro-tema sistema/usr/bin/distro-icones sistema/usr/bin/distro-janelas sistema/usr/bin/distro-barra sistema/usr/lib/distro/programa sistema/usr/lib/distro/pacote-local sistema/usr/lib/distro/ajustar-miniaturas pacotes/*.sh pacotes/*/p*inst pacotes/*/postrm
           python3 -m py_compile sistema/usr/bin/distro-atalhos sistema/usr/bin/distro-bem-vindo sistema/usr/bin/distro-site sistema/usr/bin/distro-procurar sistema/usr/bin/distro-ajuda sistema/usr/bin/distro-windows sistema/usr/lib/distro/empresa sistema/usr/lib/distro/pastas-da-rede sistema/usr/lib/distro/primeiro-login
           for f in sistema/etc/calamares/settings.conf sistema/etc/calamares/modules/*.conf; do python3 -c "import sys,yaml; yaml.safe_load(open(sys.argv[1]))" "$f"; done
       - uses: actions/cache@v5
@@ -56,6 +56,14 @@ jobs:
           du -sh /usr/share/wallpapers; identify /usr/share/wallpapers/distro-lencois-claro/contents/images/*
           apt-get install -y -qq --reinstall base-files >/dev/null; . /etc/os-release; [ "$ID_LIKE" = debian ]   # o nome resiste à atualização do Debian
           apt-get purge -y -qq arvelix-base >/dev/null; grep '^NAME="Debian' /etc/os-release
+      - name: Miniaturas da barra depois de instalar e de atualizar o Plasma
+        shell: bash
+        run: |
+          F=/usr/share/plasma/plasmoids/org.kde.plasma.taskmanager/contents/ui/PipeWireThumbnail.qml
+          [ -f $F ] || apt-get install -y -qq --no-install-recommends plasma-desktop-data > /dev/null 2>&1
+          grep -n allowDmaBuf $F
+          apt-get install -y -qq --reinstall plasma-desktop-data > /dev/null 2>&1; [ "$(grep -c allowDmaBuf $F)" = 1 ]
+          (cd /tmp; apt-get download -qq qml6-module-org-kde-pipewire; dpkg-deb -x qml6-module-org-kde-pipewire_*.deb kp; grep -rq '"allowDmaBuf"' kp)
       - name: Procurar e instalar pela Central
         shell: bash
         run: |

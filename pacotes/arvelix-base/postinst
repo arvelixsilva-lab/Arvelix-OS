@@ -1,5 +1,6 @@
 #!/bin/sh
 set -e
+case "$1" in configure|triggered) /usr/lib/distro/ajustar-miniaturas || true ;; esac
 [ "$1" = configure ] || exit 0
 
 # Tela de inicialização: o spinner do Plymouth com o nosso logotipo
