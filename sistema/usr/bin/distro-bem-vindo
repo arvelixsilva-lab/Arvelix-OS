@@ -14,7 +14,7 @@ import threading
 import unicodedata
 from pathlib import Path
 
-from PyQt6.QtCore import QPoint, QPointF, QProcess, QProcessEnvironment, QRect, QSize, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QPoint, QPointF, QRectF, QProcess, QProcessEnvironment, QRect, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPalette, QPixmap
 from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout, QHBoxLayout,
@@ -379,24 +379,60 @@ def amostra_icones(pasta, w=196, h=110):
     return QIcon(pm)
 
 
-def miniatura_barra(estilo, w=196, h=110):
+# chave, nome, explicação
+PERFIS = (("arvelix", "Arvelix", "Ícones à esquerda e menu com favoritos"),
+          ("classico", "Clássico", "Nomes das janelas na barra e menu em lista"),
+          ("moderno", "Moderno", "Ícones e menu no centro"),
+          ("dock", "Dock", "Barra em cima, programas embaixo e botões à esquerda"),
+          ("compacto", "Compacto", "Barra fina, para notebook e tela pequena"))
+
+
+def miniatura_perfil(perfil, w=196, h=110):
+    """Desenho de como fica a área de trabalho em cada perfil."""
     pm = miniatura(MINIATURAS.format("@IDENTIDADE@", "claro"), w, h).pixmap(w, h)
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor("#eef0f2"))
-    cores = ["#1467e6", "#3daee9", "#ff7139", "#1d99f3", "#27ae60"]
-    larg = len(cores) * 20 - 6
-    y = h - 20
-    if estilo == "dock":
-        y = h - 26
-        p.drawRoundedRect((w - larg) // 2 - 8, y - 6, larg + 16, 26, 8, 8)
+    k = w / 196
+    barra, cores = QColor("#f4f6f8"), ["#3daee9", "#ff7139", "#1d99f3", "#27ae60"]
+
+    def ret(x, y, l, a, cor, r=0.0):
+        p.setBrush(QColor(cor))
+        p.drawRoundedRect(QRectF(x, y, l, a), r, r)
+
+    def logo(x, y, t):
+        ret(x, y, t, t, "#0f2f66", 3 * k)
+        ret(x + t * .36, y + t * .36, t * .28, t * .28, "#2fd3c6", t)
+    a = (11 if perfil == "compacto" else 17) * k
+    t, folga = a * .68, a * .16
+    if perfil == "dock":
+        ret(0, 0, w, 11 * k, barra)
+        logo(5 * k, 2 * k, 7 * k)
+        ret(w - 34 * k, 4 * k, 28 * k, 3 * k, "#8a94a3", 1.5)
+        larg = len(cores) * 17 * k + 7 * k
+        ret((w - larg) / 2, h - 25 * k, larg, 20 * k, barra, 6 * k)
+        for i, c in enumerate(cores):
+            ret((w - larg) / 2 + 6 * k + i * 17 * k, h - 21 * k, 12 * k, 12 * k, c, 3 * k)
+        for i, c in enumerate(("#ef5f57", "#f5bd2f", "#2bc24c")):
+            ret(57 * k + i * 6 * k, 29 * k, 4 * k, 4 * k, c, 2 * k)
     else:
-        p.drawRect(0, h - 26, w, 26)
-    x = 8 if estilo == "esquerda" else (w - larg) // 2
-    for i, c in enumerate(cores):
-        p.setBrush(QColor(c))
-        p.drawRoundedRect(x + i * 20, y, 14, 14, 3, 3)
+        ret(0, h - a, w, a, barra)
+        y = h - a + (a - t) / 2
+        x = (w - (len(cores) + 1) * (t + folga * 2)) / 2 if perfil == "moderno" else 5 * k
+        logo(x, y, t)
+        x += t + folga * 2
+        if perfil == "classico":
+            for i, c in enumerate(cores[:2]):
+                ret(x + i * 46 * k, y - 1, 43 * k, t + 2, "#d5dde6", 2 * k)
+                ret(x + i * 46 * k + 2 * k, y + 1, t - 2, t - 2, c, 2 * k)
+                ret(x + i * 46 * k + t + 4 * k, y + t / 2 - 1, 22 * k, 2.5 * k, "#67717f", 1)
+            ret(4 * k, h - a - 58 * k, 52 * k, 56 * k, barra, 3 * k)
+            for i in range(6):
+                ret(10 * k, h - a - 51 * k + i * 8 * k, (30 + 7 * (i % 3)) * k, 2.5 * k, "#8a94a3", 1)
+        else:
+            for i, c in enumerate(cores):
+                ret(x + i * (t + folga * 2), y, t, t, c, 2.5 * k)
+        ret(w - 25 * k, h - a / 2 - 1.5 * k, 20 * k, 3 * k, "#8a94a3", 1.5)
     p.end()
     return QIcon(pm)
 
@@ -842,6 +878,24 @@ class Janela(QWidget):
             f.addWidget(self.recursos)
         f.addStretch()
         v.addWidget(faixa)
+        escolhido = MARCA.parent / "arvelix-perfil"
+        if not PENDRIVE and not escolhido.exists() and not (MARCA.parent / "arvelix-perfil.visto").exists():
+            q = QFrame()
+            q.setObjectName("cartao")
+            vq = QVBoxLayout(q)
+            vq.setContentsMargins(16, 12, 16, 12)
+            h = QHBoxLayout()
+            h.addWidget(QLabel("<b>Como você prefere a área de trabalho?</b><br>Escolha um jeito. Dá para trocar depois em Aparência."), 1)
+            ficar = QPushButton("Deixar como está")
+
+            def dispensar():
+                (MARCA.parent / "arvelix-perfil.visto").touch()
+                q.hide()
+            ficar.clicked.connect(dispensar)
+            h.addWidget(ficar)
+            vq.addLayout(h)
+            vq.addWidget(self.cartoes_perfil(marcar=False, ao_escolher=q.hide))
+            v.addWidget(q)
         if not PENDRIVE:
             self.v_leve = QVBoxLayout()     # o convite do modo leve, só em computador que precisa
             v.addLayout(self.v_leve)
@@ -1232,27 +1286,61 @@ class Janela(QWidget):
         v.addWidget(lista)
         return w
 
+    @staticmethod
+    def perfil_atual():
+        r = subprocess.run(["sh", "-c", "distro-perfil qual"], capture_output=True, text=True)
+        x = r.stdout.split()
+        return (x[0], x[1]) if len(x) == 2 else ("arvelix", "normal")
+
+    def cartoes_perfil(self, marcar=True, ao_escolher=None):
+        caixa = QWidget()
+        f = Fluxo(caixa)
+        grupo = QButtonGroup(self)
+        self.grupos_perfil = [g for g in getattr(self, "grupos_perfil", [])] + [grupo]
+        for chave, nome, explica in PERFIS:
+            def escolher(c=chave):
+                if self.mudar_perfil(c) and ao_escolher:
+                    ao_escolher()
+            b = self.cartao(nome, miniatura_perfil(chave), marcar and chave == self.perfil_atual()[0], grupo, escolher)
+            b.setToolTip(explica)
+            b.setAccessibleDescription(explica)
+            b.setProperty("perfil", chave)
+            f.addWidget(b)
+        return caixa
+
+    def perguntar(self, texto, sim):
+        """Pergunta com botões em português, mesmo sem as traduções do Qt. O padrão é não fazer nada."""
+        m = QMessageBox(QMessageBox.Icon.Question, NOME, texto, parent=self)
+        b = m.addButton(sim, QMessageBox.ButtonRole.AcceptRole)
+        nao = m.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
+        m.setDefaultButton(nao)
+        m.setEscapeButton(nao)
+        m.exec()
+        return m.clickedButton() is b
+
+    def mudar_perfil(self, perfil, tamanho=None):
+        """Troca o perfil; devolve falso se a pessoa desistiu."""
+        extras = subprocess.run(["sh", "-c", "distro-perfil extras"], capture_output=True, text=True).stdout.split()
+        if extras and not self.perguntar(("Você acrescentou um item à barra de tarefas. A troca monta a barra de novo, e ele sai." if len(extras) == 1 else
+                                          f"Você acrescentou {len(extras)} itens à barra de tarefas. A troca monta a barra de novo, e eles saem."), "Trocar"):
+            atual = self.perfil_atual()[0]
+            for g in self.grupos_perfil:
+                for b in g.buttons():
+                    b.setChecked(b.property("perfil") == atual)
+            return False
+        self.perfil, self.tamanho = perfil, tamanho or self.perfil_atual()[1]
+        disparar("distro-perfil", self.perfil, self.tamanho)
+        for g in self.grupos_perfil:
+            for b in g.buttons():
+                b.setChecked(b.property("perfil") == perfil)
+        return True
+
     def aba_barra(self):
         w, v = self.aba()
-        v.addWidget(QLabel("<b>Barra de tarefas</b>"))
-        h = QHBoxLayout()
-        h.setSpacing(10)
-        g_barra = QButtonGroup(self)
-        try:
-            partes = (MARCA.parent / "distro-barra").read_text().split()
-        except OSError:
-            partes = []
-        self.barra = partes[0] if partes else "esquerda"
-        self.tamanho = partes[1] if len(partes) > 1 else "normal"
-
-        def aplicar(estilo=None, tamanho=None):
-            self.barra, self.tamanho = estilo or self.barra, tamanho or self.tamanho
-            disparar("distro-barra", self.barra, self.tamanho)
-
-        for estilo, nome in (("esquerda", "À esquerda"), ("centro", "No centro"), ("dock", "Dock flutuante")):
-            h.addWidget(self.cartao(nome, miniatura_barra(estilo), estilo == self.barra, g_barra, lambda e=estilo: aplicar(estilo=e)))
-        h.addStretch()
-        v.addLayout(h)
+        v.addWidget(QLabel("<b>Perfil da área de trabalho</b>"))
+        v.addWidget(fraco("O jeito da barra, do menu e dos botões das janelas. Os programas fixados na barra continuam nela."))
+        self.perfil, self.tamanho = self.perfil_atual()
+        v.addWidget(self.cartoes_perfil())
 
         def opcoes(rotulo, itens, atual, acao):
             h = QHBoxLayout()
@@ -1272,7 +1360,7 @@ class Janela(QWidget):
             v.addLayout(h)
 
         v.addSpacing(4)
-        opcoes("Tamanho da barra", (("pequena", "Pequena"), ("normal", "Normal"), ("grande", "Grande")), self.tamanho, lambda t: aplicar(tamanho=t))
+        opcoes("Tamanho da barra", (("pequena", "Pequena"), ("normal", "Normal"), ("grande", "Grande")), self.tamanho, lambda t: self.mudar_perfil(self.perfil if self.perfil != "antigo" else "dock", t))
         estilos = [("padrao", "Padrão")] + [(f"arvelix-{x}", n) for x, n in (("vidro", "Vidro"), ("curvas", "Curvas"), ("neon", "Neon"), ("solido", "Sólido"), ("noite", "Noite"))
                                             if Path("/usr/share/plasma/desktoptheme/arvelix-" + x).is_dir()]
         if len(estilos) > 1:
