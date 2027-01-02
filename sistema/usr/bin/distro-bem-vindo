@@ -388,7 +388,7 @@ def amostra_icones(pasta, w=196, h=110):
 PERFIS = (("arvelix", "Arvelix", "Ícones à esquerda e menu com favoritos"),
           ("classico", "Clássico", "Nomes das janelas na barra e menu em lista"),
           ("moderno", "Moderno", "Ícones e menu no centro"),
-          ("dock", "Dock", "Menu e programas embaixo, data e hora em cima e botões à esquerda"),
+          ("dock", "Dock", "Menu e programas numa barra flutuante embaixo, botões da janela à esquerda"),
           ("compacto", "Compacto", "Barra fina, para notebook e tela pequena"))
 
 
@@ -729,7 +729,7 @@ class Janela(QWidget):
         self.nomes, self.abrir_deb, self.achados, self.p_busca = {}, {}, [], None
         self.instalados_ = set() if PENDRIVE else self.instalados()
         self.indice, self.por_montar = {}, {}
-        self.cartoes, self.g_fundo, self.win_dev, self.b_lado = {}, None, None, {}
+        self.cartoes, self.g_fundo, self.win_dev, self.b_lado, self.so_dock = {}, None, None, {}, None
         self.pagina("inicio", "Início", "go-home", self.pg_inicio)
         if not PENDRIVE:
             self.pagina("programas", "Programas", "plasmadiscover", self.pg_programas)
@@ -1344,11 +1344,22 @@ class Janela(QWidget):
         m.exec()
         return m.clickedButton() is b
 
+    def pode_remontar(self):
+        """Avisa quando a troca tiraria da barra algo que a pessoa acrescentou."""
+        extras = subprocess.run(["sh", "-c", "distro-perfil extras"], capture_output=True, text=True).stdout.split()
+        return not extras or self.perguntar(("Você acrescentou um item à barra de tarefas. A troca monta a barra de novo, e ele sai." if len(extras) == 1 else
+                                          f"Você acrescentou {len(extras)} itens à barra de tarefas. A troca monta a barra de novo, e eles saem."), "Trocar")
+
+    def mudar_relogio(self, lugar):
+        if self.pode_remontar():
+            self.relogio = lugar
+            disparar("distro-perfil", "relogio", lugar)
+        else:
+            self.b_relogio[self.relogio].setChecked(True)
+
     def mudar_perfil(self, perfil, tamanho=None):
         """Troca o perfil; devolve falso se a pessoa desistiu."""
-        extras = subprocess.run(["sh", "-c", "distro-perfil extras"], capture_output=True, text=True).stdout.split()
-        if extras and not self.perguntar(("Você acrescentou um item à barra de tarefas. A troca monta a barra de novo, e ele sai." if len(extras) == 1 else
-                                          f"Você acrescentou {len(extras)} itens à barra de tarefas. A troca monta a barra de novo, e eles saem."), "Trocar"):
+        if not self.pode_remontar():
             atual = self.perfil_atual()[0]
             for g in self.grupos_perfil:
                 for b in g.buttons():
@@ -1358,6 +1369,8 @@ class Janela(QWidget):
         if self.b_lado and (perfil == "dock" or antes == "dock"):     # o distro-perfil troca o lado dos botões junto
             self.b_lado["esquerda" if perfil == "dock" else "direita"].setChecked(True)
         self.perfil, self.tamanho = perfil, tamanho or self.perfil_atual()[1]
+        if self.so_dock:
+            self.so_dock.setVisible(perfil == "dock")
         disparar("distro-perfil", self.perfil, self.tamanho)
         for g in self.grupos_perfil:
             for b in g.buttons():
@@ -1386,11 +1399,19 @@ class Janela(QWidget):
                 g.addButton(b)
                 h.addWidget(b)
             h.addStretch()
-            v.addLayout(h)
+            h.setContentsMargins(0, 0, 0, 0)
+            linha = QWidget()
+            linha.setLayout(h)
+            v.addWidget(linha)
             return botoes
 
         v.addSpacing(4)
         opcoes("Tamanho da barra", (("pequena", "Pequena"), ("normal", "Normal"), ("grande", "Grande")), self.tamanho, lambda t: self.mudar_perfil(self.perfil if self.perfil != "antigo" else "dock", t))
+        r = subprocess.run(["sh", "-c", "distro-perfil relogio"], capture_output=True, text=True)
+        self.relogio = r.stdout.strip() or "cima"
+        self.b_relogio = opcoes("Data, hora, rede e som", (("cima", "Em cima"), ("baixo", "Embaixo, à direita")), self.relogio, self.mudar_relogio)
+        self.so_dock = self.b_relogio["cima"].parentWidget()
+        self.so_dock.setVisible(self.perfil == "dock")
         estilos = [("padrao", "Padrão")] + [(f"arvelix-{x}", n) for x, n in (("vidro", "Vidro"), ("curvas", "Curvas"), ("neon", "Neon"), ("solido", "Sólido"), ("noite", "Noite"))
                                             if Path("/usr/share/plasma/desktoptheme/arvelix-" + x).is_dir()]
         if len(estilos) > 1:

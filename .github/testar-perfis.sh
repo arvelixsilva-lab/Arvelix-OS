@@ -23,6 +23,10 @@ ver() { # perfil, painéis, menu, tarefas
     case "$tem" in *"'$2 "*) ;; *) echo "::error::$1 devia ter $2 painéis"; falhou=1 ;; esac
     for q in "$3" "$4" "kcalc.desktop,applications:org.kde.dolphin" systemtray digitalclock; do case "$tem" in *"$q"*) ;; *) echo "::error::$1 sem $q"; falhou=1 ;; esac; done
 }
-ver classico 1 kicker taskmanager; ver moderno 1 kickoff icontasks; ver dock 2 kickoff icontasks; ver compacto 1 kickoff icontasks; ver arvelix 1 kickoff icontasks
+ver classico 1 kicker taskmanager; ver moderno 1 kickoff icontasks; ver dock 2 kickoff icontasks
+distro-perfil relogio baixo || falhou=1; [ "$(distro-perfil relogio)" = baixo ] || falhou=1; ver dock 2 kickoff icontasks
+js "print(panels().map(function (p) { return p.location; }).join(' '))" | grep -q 'bottom bottom' || { echo '::error::a hora não foi para baixo'; falhou=1; }
+distro-perfil relogio cima; js "print(panels().map(function (p) { return p.location; }).join(' '))" | grep -q top || { echo '::error::a hora não voltou para cima'; falhou=1; }
+ver compacto 1 kickoff icontasks; ver arvelix 1 kickoff icontasks
 [ -z "$(distro-perfil extras)" ] || falhou=1
 kill %1 %2 2> /dev/null; exit $falhou
