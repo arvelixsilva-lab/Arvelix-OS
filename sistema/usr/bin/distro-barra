@@ -1,28 +1,4 @@
 #!/bin/sh
-# Estilo da barra de tarefas:  distro-barra esquerda|centro|dock [pequena|normal|grande]
-case "$1" in esquerda|centro|dock) ;; *) echo "uso: distro-barra esquerda|centro|dock [pequena|normal|grande]" >&2; exit 2 ;; esac
-case "${2:-normal}" in pequena) fator=0.8 ;; grande) fator=1.3 ;; *) fator=1 ;; esac
-script="
-var modo = '$1';
-panels().forEach(function (p) {
-    if (!p.widgets('org.kde.plasma.kickoff').length) return;
-    p.location = 'bottom';
-    p.alignment = 'center';
-    p.lengthMode = modo == 'dock' ? 'fit' : 'fill';
-    p.floating = modo == 'dock';
-    p.height = 2 * Math.ceil(gridUnit * $fator * (modo == 'dock' ? 3.2 : 2.5) / 2);
-    p.widgets('org.kde.plasma.panelspacer').forEach(function (e) {
-        e.currentConfigGroup = ['General'];
-        e.writeConfig('expanding', modo == 'centro');
-        e.writeConfig('length', 0);
-        e.reloadConfig();
-    });
-    p.widgets('org.kde.plasma.icontasks').forEach(function (t) {
-        t.currentConfigGroup = ['General'];
-        t.writeConfig('fill', modo == 'esquerda');
-        t.reloadConfig();
-    });
-});"
-gdbus call --session --dest org.kde.plasmashell --object-path /PlasmaShell \
-    --method org.kde.PlasmaShell.evaluateScript "$script" >/dev/null || exit 1
-echo "$1 ${2:-normal}" > "${XDG_CONFIG_HOME:-$HOME/.config}/distro-barra"
+# Nome antigo, para quem ainda chama:  distro-barra esquerda|centro|dock [pequena|normal|grande]
+case "$1" in esquerda) p=arvelix ;; centro) p=moderno ;; dock) p=dock ;; *) echo "use: distro-perfil" >&2; exit 2 ;; esac
+exec distro-perfil "$p" "${2:-normal}"
