@@ -26,23 +26,33 @@ ver() { # perfil, painéis, menu, tarefas
 ver classico 1 kicker taskmanager; ver moderno 1 kickoff icontasks; ver dock 2 kickoff icontasks
 distro-perfil relogio baixo || falhou=1; [ "$(distro-perfil relogio)" = baixo ] || falhou=1; ver dock 2 kickoff icontasks
 js "print(panels().map(function (p) { return p.location; }).join(' '))" | grep -q 'bottom bottom' || { echo '::error::a hora não foi para baixo'; falhou=1; }
-sleep 3; n=0
-alinhadas() { # as duas barras terminam na borda de baixo, não se sobrepõem, e uma janela maximizada perde só uma barra
+n=0
+medir() { # posição de cada barra, da esquerda para a direita, e a área de uma janela maximizada
     n=$((n + 1)); cat > /tmp/al$n.js <<'FIM'
 const d = workspace.windowList().filter(w => w.dock).map(w => w.frameGeometry).sort((a, b) => a.x - b.x);
 const m = workspace.clientArea(KWin.MaximizeArea, workspace.activeScreen, workspace.currentDesktop);
-const ok = d.length === 2 && d.every(g => g.y + g.height === 900) && d[0].x + d[0].width <= d[1].x && m.height >= 900 - d[0].height;
-print("ALINHADAS", ok, "janela", m.height, d.map(g => [g.x, g.y, g.width, g.height].join(",")).join(" | "));
+const baixo = d.length === 2 && d.every(g => g.y + g.height === 900) && d[0].x + d[0].width <= d[1].x && m.height >= 900 - d[0].height && m.height < 900;
+print("BARRAS", baixo ? "alinhadas" : "-", "area", [m.x, m.y, m.width, m.height].join(","), "barras", d.map(g => [g.x, g.y, g.width, g.height].join(",")).join(" | "),
+    d.length ? "" : "janelas: " + workspace.windowList().map(w => w.caption + "/" + w.resourceClass + "/" + w.desktopWindow).join(" | "));
 FIM
-    antes=$(grep -a -c ALINHADAS /tmp/kwin2.log)
+    antes=$(grep -a -c BARRAS /tmp/kwin2.log)
     gdbus call --session --dest org.kde.KWin --object-path /Scripting --method org.kde.kwin.Scripting.loadScript /tmp/al$n.js al$n > /dev/null
     gdbus call --session --dest org.kde.KWin --object-path /Scripting --method org.kde.kwin.Scripting.start > /dev/null; sleep 1
-    tem=$(grep -a ALINHADAS /tmp/kwin2.log | tail -n +$((antes + 1))); echo "$1: $tem"
-    case "$tem" in *"ALINHADAS true"*) ;; *) echo "::error::$1: barras desalinhadas"; falhou=1 ;; esac
+    tem=$(grep -a BARRAS /tmp/kwin2.log | tail -n +$((antes + 1))); echo "$1: $tem"
 }
+alinhadas() { sleep 3; medir "$1"; case "$tem" in *"BARRAS alinhadas"*) ;; *) echo "::error::$1: barras desalinhadas"; falhou=1 ;; esac; }
 alinhadas "hora embaixo"
-distro-perfil dock grande; sleep 3; alinhadas "barra grande"
-distro-perfil dock normal; sleep 3; alinhadas "de volta ao normal"
+gdbus call --session --dest org.kde.KWin --object-path /Scripting --method org.kde.kwin.Scripting.unloadScript arvelix-alinhar
+distro-perfil dock normal; sleep 3; medir "sem a extensão (só para comparar)"
+gdbus call --session --dest org.kde.KWin --object-path /KWin --method org.kde.KWin.reconfigure
+alinhadas "extensão de volta"
+distro-perfil dock grande; alinhadas "barra grande"
+distro-perfil dock normal; alinhadas "de volta ao normal"
+distro-perfil lado esquerda || falhou=1; ver dock 1 kickoff icontasks; medir "esquerda"
+distro-perfil lado direita || falhou=1; ver dock 1 kickoff icontasks; medir "direita"
+distro-perfil relogio cima; ver dock 2 kickoff icontasks; medir "direita, hora em cima"
+[ "$(distro-perfil lado)" = direita ] || falhou=1
+distro-perfil lado baixo
 distro-perfil relogio cima; js "print(panels().map(function (p) { return p.location; }).join(' '))" | grep -q top || { echo '::error::a hora não voltou para cima'; falhou=1; }
 ver compacto 1 kickoff icontasks; ver arvelix 1 kickoff icontasks
 [ -z "$(distro-perfil extras)" ] || falhou=1

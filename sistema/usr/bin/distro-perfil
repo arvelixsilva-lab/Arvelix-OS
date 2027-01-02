@@ -3,6 +3,7 @@
 #   distro-perfil arvelix|classico|moderno|dock|compacto [pequena|normal|grande]
 #   distro-perfil qual      perfil e tamanho de agora
 #   distro-perfil relogio [cima|baixo]   no Dock, onde ficam data, hora, rede e som
+#   distro-perfil lado [baixo|esquerda|direita]   no Dock, a borda em que ficam o menu e os programas
 #   distro-perfil extras    o que foi acrescentado à barra e sairia numa troca de perfil
 # Os programas fixados na barra vão junto de um perfil para o outro. Painéis que a pessoa criou à parte não são tocados.
 C="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -33,25 +34,27 @@ case "$1" in
         plasma "$comum antigas.forEach(function (p) { p.widgets().forEach(function (w) { if (NOSSOS.indexOf(w.type) < 0) print(w.type + ' '); }); });" |
             grep -o '[a-zA-Z0-9_]*\(\.[a-zA-Z0-9_]*\)\{2,\}' || true
         exit 0 ;;
-    relogio)
-        case "$2" in
-            '') cat "$C/arvelix-relogio" 2> /dev/null || echo cima; exit 0 ;;
-            cima|baixo) echo "$2" > "$C/arvelix-relogio" ;;
-            *) echo "relogio: cima ou baixo" >&2; exit 2 ;;
+    relogio|lado)
+        case "$1 $2" in
+            'relogio ') cat "$C/arvelix-relogio" 2> /dev/null || echo cima; exit 0 ;;
+            'lado ') cat "$C/arvelix-lado" 2> /dev/null || echo baixo; exit 0 ;;
+            'relogio cima'|'relogio baixo'|'lado baixo'|'lado esquerda'|'lado direita') echo "$2" > "$C/arvelix-$1" ;;
+            *) echo "relogio: cima ou baixo; lado: baixo, esquerda ou direita" >&2; exit 2 ;;
         esac
         # shellcheck disable=SC2046  # perfil e tamanho, separados de propósito
         set -- $(qual)
         [ "$1" = dock ] || exit 0 ;;    # nos outros perfis só guarda a escolha
     arvelix|classico|moderno|dock|compacto) ;;
-    *) sed -n '2,6s/^# *//p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,7s/^# *//p' "$0" >&2; exit 2 ;;
 esac
 atual=$(qual)
 relogio=$(cat "$C/arvelix-relogio" 2> /dev/null)
+lado=$(cat "$C/arvelix-lado" 2> /dev/null)
 tamanho=${2:-${atual#* }}
 case "$tamanho" in pequena) fator=0.8 ;; normal) fator=1 ;; grande) fator=1.3 ;; *) echo "tamanho: pequena, normal ou grande" >&2; exit 2 ;; esac
 
 saida=$(plasma "$comum
-var perfil = '$1', fator = $fator, embaixo = '$relogio' == 'baixo';
+var perfil = '$1', fator = $fator, embaixo = '$relogio' == 'baixo', borda = { esquerda: 'left', direita: 'right' }['$lado'];
 var fixos = [], tela = antigas.length ? antigas[0].screen : 0;
 antigas.forEach(function (p) {
     TAREFAS.forEach(function (t) {
@@ -92,20 +95,41 @@ function fim(p, data) {
     por(p, 'systemtray');
     por(p, 'digitalclock', { showDate: data }, 'Appearance');
 }
+function faixa() {
+    var p = painel('topo', 'top', 1.7);
+    p.floating = false;
+    espaco(p, true);
+    por(p, 'systemtray');
+    por(p, 'digitalclock', { showDate: true, dateDisplayFormat: 1, autoFontAndSize: false, fontFamily: 'Inter', fontSize: 10, fontWeight: 400 }, 'Appearance');
+}
 
 var b;
-if (perfil == 'dock') {
-    // a hora fica numa faixa em cima ou numa barrinha própria, no canto de baixo
-    b = embaixo ? painel('canto', 'bottom', 3.2) : painel('topo', 'top', 1.7);
-    b.floating = embaixo;
+if (perfil == 'dock' && borda) {
+    // programas na lateral; a hora fica na faixa de cima ou no pé da própria barra
+    if (!embaixo) faixa();
+    b = painel('dock', borda, 3.2);
+    b.alignment = 'center';
+    b.lengthMode = embaixo ? 'fill' : 'fit';
+    b.floating = !embaixo;
+    menu(b, 'kickoff');
+    por(b, 'icontasks', { launchers: fixos, fill: embaixo });
     if (embaixo) {
+        por(b, 'systemtray');
+        por(b, 'digitalclock', { showDate: false }, 'Appearance');
+    }
+    por(b, 'trash');
+} else if (perfil == 'dock') {
+    // a hora fica numa faixa em cima ou numa barrinha própria, no canto de baixo
+    if (!embaixo) faixa();
+    else {
+        b = painel('canto', 'bottom', 3.2);
+        b.floating = true;
         b.alignment = 'right';
         b.lengthMode = 'fit';
         b.hiding = 'windowsgobelow';    // quem reserva o espaço embaixo é a barra dos programas
-    } else espaco(b, true);
-    por(b, 'systemtray');
-    if (embaixo) por(b, 'digitalclock', { showDate: true }, 'Appearance');
-    else por(b, 'digitalclock', { showDate: true, dateDisplayFormat: 1, autoFontAndSize: false, fontFamily: 'Inter', fontSize: 10, fontWeight: 400 }, 'Appearance');
+        por(b, 'systemtray');
+        por(b, 'digitalclock', { showDate: true }, 'Appearance');
+    }
     b = painel('dock', 'bottom', 3.2);
     b.alignment = 'center';
     b.lengthMode = 'fit';
@@ -136,7 +160,7 @@ print('montado');
 case "$saida" in *montado*) ;; *) echo "$saida" >&2; exit 1 ;; esac
 echo "$1 $tamanho" > "$C/arvelix-perfil"
 # no Wayland as duas barras de baixo seriam empilhadas: uma extensão do KWin põe na mesma linha
-if [ "$1 $relogio" = "dock baixo" ]; then alinhar=true; else alinhar=false; fi
+if [ "$1 $relogio ${lado:-baixo}" = "dock baixo baixo" ]; then alinhar=true; else alinhar=false; fi
 if [ "$(kreadconfig6 --file kwinrc --group Plugins --key arvelix-alinharEnabled --default false)" != $alinhar ]; then
     kwriteconfig6 --file kwinrc --group Plugins --key arvelix-alinharEnabled $alinhar
     gdbus call --session --dest org.kde.KWin --object-path /KWin --method org.kde.KWin.reconfigure > /dev/null 2>&1 || true

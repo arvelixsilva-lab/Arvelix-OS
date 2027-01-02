@@ -3,7 +3,7 @@
 const vistas = [];
 
 function barras() {
-    return workspace.windowList().filter(w => w.dock && !w.deleted && String(w.resourceClass).indexOf("plasmashell") >= 0);
+    return workspace.windowList().filter(w => w.dock && !w.deleted && w.output);     // barra não traz o nome do programa
 }
 
 function alinhar() {

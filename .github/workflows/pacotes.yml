@@ -117,7 +117,7 @@ jobs:
         run: |
           apt-get install -y -qq --no-install-recommends plasma-workspace plasma-desktop plasma-desktop-data > /tmp/i.log 2>&1 || { tail -20 /tmp/i.log; exit 1; }
           install -m755 .github/testar-perfis.sh /tmp/testar-perfis.sh
-          su teste -c 'timeout 200 dbus-run-session -- bash /tmp/testar-perfis.sh'
+          su teste -c 'timeout 300 dbus-run-session -- bash /tmp/testar-perfis.sh'
       - name: Modo leve, ida e volta
         shell: bash
         run: |
