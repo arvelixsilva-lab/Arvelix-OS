@@ -20,3 +20,6 @@ application/x-ms-dos-executable=distro-programa-windows.desktop
 application/x-msdownload=distro-programa-windows.desktop
 application/vnd.microsoft.portable-executable=distro-programa-windows.desktop
 application/x-msi=distro-programa-windows.desktop
+application/vnd.debian.binary-package=distro-pacote.desktop
+application/x-deb=distro-pacote.desktop
+application/x-debian-package=distro-pacote.desktop

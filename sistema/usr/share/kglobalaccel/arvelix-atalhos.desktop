@@ -1,0 +1,31 @@
+[Desktop Entry]
+Type=Application
+Name=Atalhos do Arvelix
+Exec=distro-bem-vindo
+Icon=distro-logo
+Actions=Configuracoes;Tarefas;Email;Navegador;Arquivos;
+
+[Desktop Action Configuracoes]
+Name=Abrir as Configurações
+Exec=systemsettings
+X-KDE-Shortcuts=Meta+I
+
+[Desktop Action Tarefas]
+Name=Abrir o Monitor do sistema
+Exec=plasma-systemmonitor
+X-KDE-Shortcuts=Ctrl+Shift+Esc
+
+[Desktop Action Email]
+Name=Tecla de e-mail
+Exec=thunderbird
+X-KDE-Shortcuts=Launch Mail
+
+[Desktop Action Navegador]
+Name=Tecla de navegador
+Exec=x-www-browser
+X-KDE-Shortcuts=Home Page
+
+[Desktop Action Arquivos]
+Name=Tecla Meu computador
+Exec=dolphin
+X-KDE-Shortcuts=Launch (0)

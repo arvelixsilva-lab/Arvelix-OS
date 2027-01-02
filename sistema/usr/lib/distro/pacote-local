@@ -1,0 +1,49 @@
+#!/bin/bash
+# Roda como administrador (pkexec), chamado pela janela de instalar pacote:  pacote-local ARQUIVO SHA256
+# Instala exatamente o arquivo que a pessoa viu na tela, com as dependências do Debian, sem remover nada.
+set -u -o pipefail
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 PATH=/usr/sbin:/usr/bin:/sbin:/bin
+LISTA=/var/lib/distro/programas-debian
+[[ $# = 2 && $1 = /* && -f $1 && $2 =~ ^[0-9a-f]{64}$ ]] || { echo "Pedido inválido."; exit 2; }
+T=$(mktemp -d /var/tmp/arvelix-pacote.XXXXXX) || exit 1
+trap 'rm -rf "$T"' EXIT
+# a cópia é só do administrador para escrever: o arquivo não muda entre a conferência e a instalação
+chmod 755 "$T"; cp -- "$1" "$T/pacote.deb" && chmod 644 "$T/pacote.deb" || { echo "Não consegui ler o arquivo."; exit 1; }
+echo "$2  $T/pacote.deb" | sha256sum -c --quiet >/dev/null 2>&1 || { echo "O arquivo mudou depois de aberto. Abra de novo."; exit 3; }
+p=$(dpkg-deb -f "$T/pacote.deb" Package) || { echo "Este arquivo não é um pacote válido."; exit 3; }
+[[ $p =~ ^[a-z0-9][a-z0-9+.-]+$ ]] || { echo "Este arquivo não é um pacote válido."; exit 3; }
+
+# há pacotes que perguntam quem chamou o sudo; aqui quem chama é o pkexec
+[ -z "${PKEXEC_UID:-}" ] || SUDO_USER=$(id -nu "$PKEXEC_UID") && export SUDO_USER
+
+echo "» Atualizando a lista do Debian…"
+apt-get -o DPkg::Lock::Timeout=180 update || echo "Aviso: não consegui atualizar a lista; sigo com a que já está aqui."
+plano=$(apt-get -s --reinstall install "$T/pacote.deb" 2>&1) || { echo "$plano" | tail -8; echo "Faltam peças que o Debian não tem."; exit 4; }
+sai=$(awk '/^Remv /{print $2}' <<< "$plano" | paste -sd' ')
+[ -z "$sai" ] || { echo "Para instalar, seria preciso remover: $sai. Não mexi em nada."; exit 5; }
+# Driver que se compila aqui (dkms) precisa dos arquivos do kernel. Eles vão antes: há pacotes que já ligam o driver
+# enquanto se instalam, como o Iriun Webcam, e falhariam por inteiro.
+junto=()
+if grep -q '^Inst [^ ]*-dkms ' <<< "$plano"; then
+    for h in "linux-headers-$(dpkg --print-architecture)" "linux-headers-$(uname -r)"; do
+        ! apt-cache show "$h" > /dev/null 2>&1 || junto+=("$h")
+    done
+    if [ ${#junto[@]} -gt 0 ]; then
+        echo "» Preparando o que o driver precisa. Pode levar alguns minutos…"
+        apt-get -y -o DPkg::Lock::Timeout=180 --no-remove install "${junto[@]}" || { echo "Não consegui baixar os arquivos do kernel que o driver precisa."; exit 6; }
+    fi
+fi
+echo "» Instalando $p…"
+REGISTRO="$T/registro"
+if ! apt-get -y -o DPkg::Lock::Timeout=180 -o Dpkg::Options::=--force-confold --no-remove --reinstall install "$T/pacote.deb" 2>&1 | tee "$REGISTRO"; then
+    echo "» Desfazendo o que ficou pela metade…"
+    # pacote que falha ao se configurar deixaria o apt travado para tudo o mais
+    [ "$(dpkg-query -W -f '${db:Status-Status}' "$p" 2>/dev/null)" = installed ] || dpkg --remove --force-remove-reinstreq "$p"
+    if grep -q 'modprobe: \(FATAL\|ERROR\)' "$REGISTRO"; then
+        echo "O driver de $p não carregou. Reinicie o computador e abra o pacote de novo. Se repetir, veja se o Secure Boot está ligado na BIOS."
+        exit 6
+    fi
+    echo "A instalação de $p não terminou, e o sistema voltou a ficar em ordem."
+    exit 6
+fi
+mkdir -p "${LISTA%/*}"; grep -qxF "$p" "$LISTA" 2>/dev/null || echo "$p" >> "$LISTA"; chmod 644 "$LISTA"

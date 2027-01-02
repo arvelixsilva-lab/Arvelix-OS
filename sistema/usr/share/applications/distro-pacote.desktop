@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Instalar pacote
+Comment=Instalar um programa baixado em arquivo .deb
+Exec=distro-bem-vindo --deb %f
+Icon=package-x-generic
+NoDisplay=true
+MimeType=application/vnd.debian.binary-package;application/x-deb;application/x-debian-package;
+StartupWMClass=distro-bem-vindo

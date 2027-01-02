@@ -285,6 +285,10 @@ def relatorio():
     video = [x for i, x in enumerate(dispositivos) if re.search(r"VGA|3D controller|Network|Ethernet|Audio|Wireless", x) or
              ("driver in use" in x and i and any(re.search(r"VGA|3D controller|Network|Ethernet|Audio|Wireless", y) for y in dispositivos[max(0, i - 3):i]))]
     p += ["", "== Peças e drivers ==", *(re.sub(r"^[0-9a-f:.]+ ", "", x) for x in video or ["não consultado"])]
+    teclados = re.findall(r'N: Name="([^"]*)"(?:\n[A-Z]: .*)*?\nH: Handlers=[^\n]*kbd', arquivo("/proc/bus/input/devices"))
+    atalhos = arquivo((os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")) + "/kglobalshortcutsrc")
+    volume = re.search(r"^decrease_volume=([^,]*)", atalhos, re.M)
+    p += ["", "== Teclado ==", *(teclados or ["não consultado"]), "Tecla de baixar o volume: " + (volume.group(1) if volume else "padrão do Plasma")]
     for titulo, cmd in (("Discos", ("df", "-h", "-x", "tmpfs", "-x", "devtmpfs", "-x", "efivarfs", "--output=source,fstype,size,avail,pcent,target")),
                         ("Memória", ("free", "-h")), ("Serviços com falha", ("systemctl", "--failed", "--plain", "--no-legend")),
                         ("Pacotes do Arvelix", ("dpkg-query", "-W", "-f", "${Package} ${Version}\\n", "arvelix-*")),
