@@ -1,0 +1,15 @@
+{
+ "KPackageStructure": "KWin/Script",
+ "KPlugin": {
+  "Id": "arvelix-alinhar",
+  "Name": "Barras do Dock alinhadas",
+  "Description": "No perfil Dock, deixa a barra da hora na mesma linha da barra dos programas",
+  "Icon": "distro-logo",
+  "Authors": [{"Name": "Arvelix OS"}],
+  "License": "GPL-3.0-or-later",
+  "Version": "1.0",
+  "EnabledByDefault": false
+ },
+ "X-Plasma-API": "javascript",
+ "X-Plasma-MainScript": "code/main.js"
+}

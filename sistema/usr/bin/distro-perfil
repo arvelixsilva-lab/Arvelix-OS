@@ -101,6 +101,7 @@ if (perfil == 'dock') {
     if (embaixo) {
         b.alignment = 'right';
         b.lengthMode = 'fit';
+        b.hiding = 'windowsgobelow';    // quem reserva o espaço embaixo é a barra dos programas
     } else espaco(b, true);
     por(b, 'systemtray');
     if (embaixo) por(b, 'digitalclock', { showDate: true }, 'Appearance');
@@ -134,5 +135,11 @@ print('montado');
 ") || exit 1
 case "$saida" in *montado*) ;; *) echo "$saida" >&2; exit 1 ;; esac
 echo "$1 $tamanho" > "$C/arvelix-perfil"
+# no Wayland as duas barras de baixo seriam empilhadas: uma extensão do KWin põe na mesma linha
+if [ "$1 $relogio" = "dock baixo" ]; then alinhar=true; else alinhar=false; fi
+if [ "$(kreadconfig6 --file kwinrc --group Plugins --key arvelix-alinharEnabled --default false)" != $alinhar ]; then
+    kwriteconfig6 --file kwinrc --group Plugins --key arvelix-alinharEnabled $alinhar
+    gdbus call --session --dest org.kde.KWin --object-path /KWin --method org.kde.KWin.reconfigure > /dev/null 2>&1 || true
+fi
 if [ "$1" = dock ]; then distro-janelas esquerda
 elif [ "${atual% *}" = dock ]; then distro-janelas direita; fi   # só desfaz o que o próprio perfil mudou
