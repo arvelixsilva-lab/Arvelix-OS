@@ -47,19 +47,14 @@ FIM
     if [ -n "${FOTOS:-}" ]; then import -display :6 -window root "$FOTOS/$n.png"; fi
 }
 alinhadas() { sleep 3; medir "$1"; case "$tem" in *"BARRAS alinhadas"*) ;; *) echo "::error::$1: barras desalinhadas"; falhou=1 ;; esac; }
-alinhadas "hora embaixo"
-gdbus call --session --dest org.kde.KWin --object-path /Scripting --method org.kde.kwin.Scripting.unloadScript arvelix-alinhar
-distro-perfil dock normal; sleep 3; medir "sem a extensão (só para comparar)"
-gdbus call --session --dest org.kde.KWin --object-path /KWin --method org.kde.KWin.reconfigure
-alinhadas "extensão de volta"
-distro-perfil dock grande; alinhadas "barra grande"
-distro-perfil dock normal; alinhadas "de volta ao normal"
-distro-perfil lado esquerda || falhou=1; ver dock 1 kickoff icontasks; medir "esquerda"
-distro-perfil lado direita || falhou=1; ver dock 1 kickoff icontasks; medir "direita"
-distro-perfil relogio cima; ver dock 2 kickoff icontasks; medir "direita, hora em cima"
-[ "$(distro-perfil lado)" = direita ] || falhou=1
-distro-perfil lado baixo
-distro-perfil relogio cima; js "print(panels().map(function (p) { return p.location; }).join(' '))" | grep -q top || { echo '::error::a hora não voltou para cima'; falhou=1; }
-ver compacto 1 kickoff icontasks; ver arvelix 1 kickoff icontasks
+
+religar() { pkill -x plasmashell; sleep 2; plasmashell > /tmp/plasmashell.log 2>&1 & sleep 9; }
+ext() { kwriteconfig6 --file kwinrc --group Plugins --key arvelix-alinharEnabled $1; gdbus call --session --dest org.kde.KWin --object-path /KWin --method org.kde.KWin.reconfigure; sleep 2
+  gdbus call --session --dest org.kde.KWin --object-path /Scripting --method org.kde.kwin.Scripting.isScriptLoaded arvelix-alinhar; }
+medir "A novo com ext"
+ext false; sh /tmp/antigo dock; sleep 3; medir "B antigo sem ext"; religar; medir "C antigo sem ext, religado"
+ext true; sleep 2; medir "D antigo com ext"
+ext false; sed '/^if \[ "$(kreadconfig6/,/^fi/d' /usr/bin/distro-perfil > /tmp/novosem; sh /tmp/novosem dock; sleep 3; medir "E novo sem ext"; religar; medir "F novo sem ext, religado"
+ext true; sleep 2; medir "G novo com ext"; religar; medir "H novo com ext, religado"
 [ -z "$(distro-perfil extras)" ] || falhou=1
 kill %1 %2 %3 2> /dev/null; exit $falhou

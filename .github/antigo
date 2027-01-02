@@ -1,0 +1,138 @@
+#!/bin/sh
+# Perfil da área de trabalho: o jeito da barra, do menu e dos botões das janelas.
+#   distro-perfil arvelix|classico|moderno|dock|compacto [pequena|normal|grande]
+#   distro-perfil qual      perfil e tamanho de agora
+#   distro-perfil relogio [cima|baixo]   no Dock, onde ficam data, hora, rede e som
+#   distro-perfil extras    o que foi acrescentado à barra e sairia numa troca de perfil
+# Os programas fixados na barra vão junto de um perfil para o outro. Painéis que a pessoa criou à parte não são tocados.
+C="${XDG_CONFIG_HOME:-$HOME/.config}"
+plasma() {
+    gdbus call --session --dest org.kde.plasmashell --object-path /PlasmaShell --method org.kde.PlasmaShell.evaluateScript "$1"
+}
+comum="
+var MENUS = ['org.kde.plasma.kickoff', 'org.kde.plasma.kicker'], TAREFAS = ['org.kde.plasma.icontasks', 'org.kde.plasma.taskmanager'];
+var NOSSOS = MENUS.concat(TAREFAS, ['org.kde.plasma.panelspacer', 'org.kde.plasma.marginsseparator', 'org.kde.plasma.systemtray',
+    'org.kde.plasma.digitalclock', 'org.kde.plasma.showdesktop', 'org.kde.plasma.trash']);
+function nossa(p) {
+    p.currentConfigGroup = ['Arvelix'];
+    if (p.readConfig('papel')) return true;
+    return p.widgets().some(function (w) { return MENUS.indexOf(w.type) >= 0 || TAREFAS.indexOf(w.type) >= 0; });
+}
+var antigas = panels().filter(nossa);
+"
+qual() {
+    if [ -s "$C/arvelix-perfil" ]; then cat "$C/arvelix-perfil"; return; fi
+    # quem vem da versão com três formatos de barra
+    read -r b t 2>/dev/null < "$C/distro-barra" || true
+    case "$b" in centro) b=moderno ;; dock) b=antigo ;; *) b=arvelix ;; esac
+    echo "$b ${t:-normal}"
+}
+case "$1" in
+    qual) qual; exit 0 ;;
+    extras)
+        plasma "$comum antigas.forEach(function (p) { p.widgets().forEach(function (w) { if (NOSSOS.indexOf(w.type) < 0) print(w.type + ' '); }); });" |
+            grep -o '[a-zA-Z0-9_]*\(\.[a-zA-Z0-9_]*\)\{2,\}' || true
+        exit 0 ;;
+    relogio)
+        case "$2" in
+            '') cat "$C/arvelix-relogio" 2> /dev/null || echo cima; exit 0 ;;
+            cima|baixo) echo "$2" > "$C/arvelix-relogio" ;;
+            *) echo "relogio: cima ou baixo" >&2; exit 2 ;;
+        esac
+        # shellcheck disable=SC2046  # perfil e tamanho, separados de propósito
+        set -- $(qual)
+        [ "$1" = dock ] || exit 0 ;;    # nos outros perfis só guarda a escolha
+    arvelix|classico|moderno|dock|compacto) ;;
+    *) sed -n '2,6s/^# *//p' "$0" >&2; exit 2 ;;
+esac
+atual=$(qual)
+relogio=$(cat "$C/arvelix-relogio" 2> /dev/null)
+tamanho=${2:-${atual#* }}
+case "$tamanho" in pequena) fator=0.8 ;; normal) fator=1 ;; grande) fator=1.3 ;; *) echo "tamanho: pequena, normal ou grande" >&2; exit 2 ;; esac
+
+saida=$(plasma "$comum
+var perfil = '$1', fator = $fator, embaixo = '$relogio' == 'baixo';
+var fixos = [], tela = antigas.length ? antigas[0].screen : 0;
+antigas.forEach(function (p) {
+    TAREFAS.forEach(function (t) {
+        p.widgets(t).forEach(function (w) {
+            w.currentConfigGroup = ['General'];
+            var x = String(w.readConfig('launchers', '')).split(',').filter(function (y) { return y.length > 3; });
+            if (!fixos.length) fixos = x;
+        });
+    });
+});
+if (!fixos.length) fixos = ['dolphin', 'discover'].map(function (x) { return 'applications:org.kde.' + x + '.desktop'; });
+
+function painel(papel, lado, unidades) {
+    var p = new Panel;
+    p.screen = tela;
+    p.location = lado;
+    p.height = 2 * Math.ceil(gridUnit * unidades * (papel == 'topo' ? 1 : fator) / 2);
+    p.currentConfigGroup = ['Arvelix'];
+    p.writeConfig('papel', papel);
+    p.writeConfig('unidades', unidades);
+    return p;
+}
+function por(p, tipo, valores, grupo) {
+    var w = p.addWidget('org.kde.plasma.' + tipo);
+    w.currentConfigGroup = [grupo || 'General'];
+    for (var k in valores || {}) w.writeConfig(k, valores[k]);
+    w.reloadConfig();
+    return w;
+}
+function menu(p, tipo) {
+    var w = tipo == 'kicker' ? por(p, 'kicker', { useCustomButtonImage: true, customButtonImage: 'distro-logo' }) : por(p, 'kickoff', { icon: 'distro-logo' });
+    w.currentConfigGroup = ['Shortcuts'];
+    w.writeConfig('global', 'Alt+F1');
+}
+function espaco(p, cresce) { por(p, 'panelspacer', { expanding: cresce, length: 0 }); }
+function fim(p, data) {
+    por(p, 'marginsseparator');
+    por(p, 'systemtray');
+    por(p, 'digitalclock', { showDate: data }, 'Appearance');
+}
+
+var b;
+if (perfil == 'dock') {
+    // a hora fica numa faixa em cima ou numa barrinha própria, no canto de baixo
+    b = embaixo ? painel('canto', 'bottom', 3.2) : painel('topo', 'top', 1.7);
+    b.floating = embaixo;
+    if (embaixo) {
+        b.alignment = 'right';
+        b.lengthMode = 'fit';
+    } else espaco(b, true);
+    por(b, 'systemtray');
+    if (embaixo) por(b, 'digitalclock', { showDate: true }, 'Appearance');
+    else por(b, 'digitalclock', { showDate: true, dateDisplayFormat: 1, autoFontAndSize: false, fontFamily: 'Inter', fontSize: 10, fontWeight: 400 }, 'Appearance');
+    b = painel('dock', 'bottom', 3.2);
+    b.alignment = 'center';
+    b.lengthMode = 'fit';
+    b.floating = true;
+    if (embaixo) {      // muitas janelas abertas não passam por cima da hora; o modo 'fit' ignora o limite
+        b.lengthMode = 'custom';
+        b.minimumLength = gridUnit * 4;
+        b.maximumLength = Math.max(gridUnit * 20, screenGeometry(tela).width - 2 * gridUnit * (fator > 1 ? 21 : 18));
+    }
+    menu(b, 'kickoff');     // junto dos programas: em cima ficava fora de mão
+    por(b, 'icontasks', { launchers: fixos, fill: false });
+    por(b, 'trash');
+} else {
+    b = painel('barra', 'bottom', perfil == 'compacto' ? 1.8 : 2.5);
+    b.floating = false;
+    b.lengthMode = 'fill';
+    espaco(b, perfil == 'moderno');
+    menu(b, perfil == 'classico' ? 'kicker' : 'kickoff');
+    por(b, perfil == 'classico' ? 'taskmanager' : 'icontasks', { launchers: fixos, fill: perfil != 'moderno' });
+    espaco(b, perfil == 'moderno');
+    fim(b, perfil != 'compacto');
+    por(b, 'showdesktop');
+}
+// as antigas só saem depois que a nova está de pé
+antigas.forEach(function (p) { p.remove(); });
+print('montado');
+") || exit 1
+case "$saida" in *montado*) ;; *) echo "$saida" >&2; exit 1 ;; esac
+echo "$1 $tamanho" > "$C/arvelix-perfil"
+if [ "$1" = dock ]; then distro-janelas esquerda
+elif [ "${atual% *}" = dock ]; then distro-janelas direita; fi   # só desfaz o que o próprio perfil mudou
