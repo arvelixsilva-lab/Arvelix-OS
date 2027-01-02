@@ -61,7 +61,8 @@ jobs:
         run: |
           F=/usr/share/plasma/plasmoids/org.kde.plasma.taskmanager/contents/ui/PipeWireThumbnail.qml
           [ -f $F ] || apt-get install -y -qq --no-install-recommends plasma-desktop-data > /dev/null 2>&1
-          ls -la $F; cat $F; dpkg -s arvelix-base | grep Status; grep -n allowDmaBuf $F
+          apt-get install -y -qq --no-install-recommends ./saida/arvelix-base_*.deb > /dev/null 2>&1   # o passo anterior o removeu
+          grep -n allowDmaBuf $F
           apt-get install -y -qq --reinstall plasma-desktop-data > /dev/null 2>&1; [ "$(grep -c allowDmaBuf $F)" = 1 ]
           (cd /tmp; apt-get download -qq qml6-module-org-kde-pipewire; dpkg-deb -x qml6-module-org-kde-pipewire_*.deb kp; grep -rq '"allowDmaBuf"' kp)
       - name: Procurar e instalar pela Central

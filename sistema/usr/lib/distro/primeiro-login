@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""No primeiro acesso de cada usuário, põe a Lixeira na área de trabalho e os atalhos de teclado do Windows, aplica o tema e cria os sites escolhidos pela empresa. Depois, a escolha é dele."""
+"""No primeiro acesso de cada usuário, põe os ícones principais na área de trabalho e os atalhos de teclado do Windows, aplica o tema e cria os sites escolhidos pela empresa. Depois, a escolha é dele."""
 import json
 import os
 import subprocess
@@ -11,26 +11,24 @@ FEITOS = CONF / "arvelix-sites-da-empresa"
 
 
 def conta_nova():
-    """Como no Windows, conta nova já vem com a Lixeira e com os mesmos atalhos de teclado. Quem já usava o sistema, ou tirou o ícone, não o recebe de volta."""
+    """Como no Windows, a área de trabalho já vem com os ícones principais, e a conta nova com os mesmos atalhos de teclado.
+    Cada conta recebe os ícones uma vez só: quem tirar um deles não o vê voltar."""
     visto = CONF / "arvelix-icones"
-    if visto.exists():
-        for _ in range(4):      # o que uma atualização trouxe de novo para os atalhos
-            time.sleep(6)
-            if subprocess.run(["distro-atalhos", "reaplicar"], stderr=subprocess.DEVNULL).returncode == 0:
-                break
-        return
     try:
-        nova = time.time() - (Path.home() / ".bash_logout").stat().st_ctime < 86400
+        antes = visto.read_text().strip() if visto.exists() else None
+        nova = antes is None and time.time() - (Path.home() / ".bash_logout").stat().st_ctime < 86400
         CONF.mkdir(parents=True, exist_ok=True)
-        visto.touch()
+        visto.write_text("2\n")
     except OSError:
         return
-    if nova:
-        subprocess.run(["distro-icones", "por", "lixeira"])
-        for _ in range(6):      # o serviço de atalhos pode ainda estar subindo
-            time.sleep(5)
-            if subprocess.run(["distro-atalhos", "windows"], stderr=subprocess.DEVNULL).returncode == 0:
-                break
+    if antes != "2":
+        for nome in ("computador", "lixeira", "central"):
+            subprocess.run(["distro-icones", "por", nome])
+    for _ in range(6):      # o serviço de atalhos pode ainda estar subindo
+        time.sleep(5)
+        # em conta que já existia, só completa o que uma atualização trouxe de novo
+        if subprocess.run(["distro-atalhos", "windows" if nova else "reaplicar"], stderr=subprocess.DEVNULL).returncode == 0:
+            break
 
 
 def main():
