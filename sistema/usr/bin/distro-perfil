@@ -39,6 +39,7 @@ case "$1" in
             cima|baixo) echo "$2" > "$C/arvelix-relogio" ;;
             *) echo "relogio: cima ou baixo" >&2; exit 2 ;;
         esac
+        # shellcheck disable=SC2046  # perfil e tamanho, separados de propósito
         set -- $(qual)
         [ "$1" = dock ] || exit 0 ;;    # nos outros perfis só guarda a escolha
     arvelix|classico|moderno|dock|compacto) ;;
