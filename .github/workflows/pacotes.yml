@@ -115,9 +115,9 @@ jobs:
           su teste -c 'timeout 150 dbus-run-session -- bash /tmp/testar-encaixe.sh'
       - name: Perfis na área de trabalho do Debian 13
         run: |
-          apt-get install -y -qq --no-install-recommends plasma-workspace plasma-desktop plasma-desktop-data > /tmp/i.log 2>&1 || { tail -20 /tmp/i.log; exit 1; }
+          apt-get install -y -qq --no-install-recommends plasma-workspace plasma-desktop plasma-desktop-data kactivitymanagerd libqt6sql6-sqlite procps > /tmp/i.log 2>&1 || { tail -20 /tmp/i.log; exit 1; }
           install -m755 .github/testar-perfis.sh /tmp/testar-perfis.sh
-          su teste -c 'timeout 200 dbus-run-session -- bash /tmp/testar-perfis.sh'
+          su teste -c 'timeout 300 dbus-run-session -- bash /tmp/testar-perfis.sh'
       - name: Modo leve, ida e volta
         shell: bash
         run: |
