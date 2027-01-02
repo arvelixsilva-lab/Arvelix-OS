@@ -54,6 +54,7 @@ for p in arvelix-base arvelix-temas arvelix-fotos arvelix-bem-vindo arvelix-grub
     for s in preinst postinst prerm postrm; do
         [ ! -f "pacotes/$p/$s" ] || install -m755 "pacotes/$p/$s" "$D/DEBIAN/$s"
     done
+    [ ! -f "pacotes/$p/triggers" ] || install -m644 "pacotes/$p/triggers" "$D/DEBIAN/triggers"
     (cd "$D" && find etc -type f 2>/dev/null | sort | sed 's|^|/|') > "$D/DEBIAN/conffiles" || true
     [ -s "$D/DEBIAN/conffiles" ] || rm "$D/DEBIAN/conffiles"
     find "$D" -type d -exec chmod 755 {} +
