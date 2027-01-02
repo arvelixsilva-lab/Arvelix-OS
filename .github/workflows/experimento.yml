@@ -8,15 +8,17 @@ jobs:
     steps:
       - shell: bash
         run: |
-          apt-get update -qq; apt-get install -y -qq --no-install-recommends wget ca-certificates pipewire pipewire-bin wireplumber pipewire-pulse dbus >/dev/null 2>&1
+          set +e +o pipefail; apt-get update -qq; apt-get install -y -qq --no-install-recommends dbus-daemon wget ca-certificates pipewire pipewire-bin wireplumber pipewire-pulse dbus >/dev/null 2>&1
           dpkg -l pipewire | tail -1
           wget -q -O /tmp/i.deb https://iriun.com/iriunwebcam-2.9.4.deb; mkdir /tmp/x; dpkg-deb -x /tmp/i.deb /tmp/x
           cat /tmp/x/usr/share/pipewire/pipewire.conf.d/iriunaudio.conf
           useradd -m t; mkdir -p /run/t; chown t /run/t
-          roda() { su t -c "XDG_RUNTIME_DIR=/run/t timeout 6 pipewire" 2>&1 | tail -8; echo "saída ${PIPESTATUS[0]} (124 = ficou no ar)"; }
+          roda() { su t -c "XDG_RUNTIME_DIR=/run/t timeout 6 dbus-run-session pipewire" 2>&1 | grep -v "mod.rt\|dbus" | tail -8; echo "saída ${PIPESTATUS[0]} (124 = ficou no ar)"; }
           echo == SEM IRIUN; roda
           P=/usr/share/pipewire/pipewire.conf.d/iriunaudio.conf; mkdir -p /usr/share/pipewire/pipewire.conf.d /usr/lib/x86_64-linux-gnu/spa-0.2/iriunaudio; install -m755 /tmp/x/usr/lib/x86_64-linux-gnu/spa-0.2/iriunaudio/*.so /usr/lib/x86_64-linux-gnu/spa-0.2/iriunaudio/; install -m644 /tmp/x$P $P
           echo == COM IRIUN; roda; ldd /usr/lib/x86_64-linux-gnu/spa-0.2/iriunaudio/*.so | grep 'not found' || true
-          su t -c "XDG_RUNTIME_DIR=/run/t PIPEWIRE_DEBUG=4 timeout 5 pipewire" 2>&1 | grep -iE 'iriun|invalid|adapter|can.t|error' | head -25
+          su t -c "XDG_RUNTIME_DIR=/run/t PIPEWIRE_DEBUG=4 timeout 5 dbus-run-session pipewire" 2>&1 | grep -iE 'iriun|invalid|adapter|can.t|error' | head -25
+          echo == NOFAIL; cp $P /tmp/orig; sed -i 's/^\( *\){ factory = adapter/\1{ factory = adapter flags = [ nofail ]/' $P; grep -n nofail $P; roda; cp /tmp/orig $P
+          echo == MASCARA EM ETC; mkdir -p /etc/pipewire/pipewire.conf.d; echo '# desligado' > /etc/pipewire/pipewire.conf.d/iriunaudio.conf; roda; rm /etc/pipewire/pipewire.conf.d/iriunaudio.conf
           echo == DIVERT; dpkg-divert --add --rename --divert /usr/share/pipewire/iriunaudio.conf.desligado $P; roda
           echo == MODULO LIGADO SEM A PASTA DE X; ls -ld /usr/share/pipewire
