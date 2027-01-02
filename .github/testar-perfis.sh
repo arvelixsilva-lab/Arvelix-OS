@@ -8,6 +8,9 @@ Xvfb :6 -screen 0 1600x900x24 > /dev/null 2>&1 &
 sleep 2
 kwin_wayland --x11-display :6 --width 1600 --height 900 --no-lockscreen --socket wayland-8 > /tmp/kwin2.log 2>&1 &
 sleep 8; export WAYLAND_DISPLAY=wayland-8 QT_QPA_PLATFORM=wayland
+# sem o serviço de atividades o plasmashell aceita os comandos, mas não desenha barra nenhuma
+"$(find /usr/lib -name kactivitymanagerd -type f | head -1)" > /tmp/atividades.log 2>&1 &
+sleep 3
 plasmashell > /tmp/plasmashell.log 2>&1 &
 js() { gdbus call --session --dest org.kde.plasmashell --object-path /PlasmaShell --method org.kde.PlasmaShell.evaluateScript "$1"; }
 for _ in $(seq 30); do js 'print(1)' > /dev/null 2>&1 && break; sleep 1; done
@@ -42,22 +45,19 @@ FIM
     gdbus call --session --dest org.kde.KWin --object-path /Scripting --method org.kde.kwin.Scripting.loadScript /tmp/al$n.js al$n > /dev/null
     gdbus call --session --dest org.kde.KWin --object-path /Scripting --method org.kde.kwin.Scripting.start > /dev/null; sleep 1
     tem=$(grep -a BARRAS /tmp/kwin2.log | tail -n +$((antes + 1))); echo "$1: $tem"
-    if [ -n "${FOTOS:-}" ]; then import -display :6 -window root "$FOTOS/$n.png"; fi
 }
 alinhadas() { sleep 3; medir "$1"; case "$tem" in *"BARRAS alinhadas"*) ;; *) echo "::error::$1: barras desalinhadas"; falhou=1 ;; esac; }
 alinhadas "hora embaixo"
-gdbus call --session --dest org.kde.KWin --object-path /Scripting --method org.kde.kwin.Scripting.unloadScript arvelix-alinhar
-distro-perfil dock normal; sleep 3; medir "sem a extensão (só para comparar)"
-gdbus call --session --dest org.kde.KWin --object-path /KWin --method org.kde.KWin.reconfigure
-alinhadas "extensão de volta"
+pkill -x plasmashell; sleep 2; plasmashell > /tmp/plasmashell.log 2>&1 &
+sleep 8; alinhadas "depois de entrar de novo"
 distro-perfil dock grande; alinhadas "barra grande"
 distro-perfil dock normal; alinhadas "de volta ao normal"
-distro-perfil lado esquerda || falhou=1; ver dock 1 kickoff icontasks; medir "esquerda"
-distro-perfil lado direita || falhou=1; ver dock 1 kickoff icontasks; medir "direita"
+distro-perfil lado esquerda || falhou=1; ver dock 1 kickoff icontasks; medir "esquerda"; case "$tem" in *"barras 0,0,"*) ;; *) echo "::error::a barra não foi para a esquerda"; falhou=1 ;; esac
+distro-perfil lado direita || falhou=1; ver dock 1 kickoff icontasks; medir "direita"; case "$tem" in *"barras 15"*) ;; *) echo "::error::a barra não foi para a direita"; falhou=1 ;; esac
 distro-perfil relogio cima; ver dock 2 kickoff icontasks; medir "direita, hora em cima"
 [ "$(distro-perfil lado)" = direita ] || falhou=1
 distro-perfil lado baixo
 distro-perfil relogio cima; js "print(panels().map(function (p) { return p.location; }).join(' '))" | grep -q top || { echo '::error::a hora não voltou para cima'; falhou=1; }
 ver compacto 1 kickoff icontasks; ver arvelix 1 kickoff icontasks
 [ -z "$(distro-perfil extras)" ] || falhou=1
-kill %1 %2 %3 2> /dev/null; exit $falhou
+kill $(jobs -p) 2> /dev/null; exit $falhou
