@@ -18,7 +18,12 @@ jobs:
           P=/usr/share/pipewire/pipewire.conf.d/iriunaudio.conf; mkdir -p /usr/share/pipewire/pipewire.conf.d /usr/lib/x86_64-linux-gnu/spa-0.2/iriunaudio; install -m755 /tmp/x/usr/lib/x86_64-linux-gnu/spa-0.2/iriunaudio/*.so /usr/lib/x86_64-linux-gnu/spa-0.2/iriunaudio/; install -m644 /tmp/x$P $P
           echo == COM IRIUN; roda; ldd /usr/lib/x86_64-linux-gnu/spa-0.2/iriunaudio/*.so | grep 'not found' || true
           su t -c "XDG_RUNTIME_DIR=/run/t PIPEWIRE_DEBUG=4 timeout 5 dbus-run-session pipewire" 2>&1 | grep -iE 'iriun|invalid|adapter|can.t|error' | head -25
-          echo == NOFAIL; cp $P /tmp/orig; sed -i 's/^\( *\){ factory = adapter/\1{ factory = adapter flags = [ nofail ]/' $P; grep -n nofail $P; roda; cp /tmp/orig $P
-          echo == MASCARA EM ETC; mkdir -p /etc/pipewire/pipewire.conf.d; echo '# desligado' > /etc/pipewire/pipewire.conf.d/iriunaudio.conf; roda; rm /etc/pipewire/pipewire.conf.d/iriunaudio.conf
+          apt-get install -y -qq binutils strace >/dev/null 2>&1; L=/usr/lib/x86_64-linux-gnu/spa-0.2/iriunaudio/libspa-iriunaudio.so
+          echo == STRINGS; strings $L | grep -iE 'shm|/tmp|/dev|iriun|sem_|mmap|open|sock|sem' | head -40
+          echo == SYSCALLS; su t -c "XDG_RUNTIME_DIR=/run/t timeout 4 strace -f -e trace=openat,shmget,shmat,bind,connect,ftruncate,unlink,shmctl dbus-run-session pipewire" 2>&1 | grep -iE 'shm|iriun|/tmp/' | head -20
+          ls -la /dev/shm /tmp; ipcs -m
+          echo == DEPOIS DE OUTRO USUARIO; rm -rf /dev/shm/*; ipcrm -a 2>/dev/null; useradd -m outro; mkdir -p /run/o; chown outro /run/o
+          su outro -c "XDG_RUNTIME_DIR=/run/o timeout 15 dbus-run-session pipewire" >/dev/null 2>&1 & sleep 3; ipcs -m; ls -la /dev/shm
+          echo == COM OUTRO NO AR; roda; wait; echo == OUTRO JA SAIU; roda; ipcs -m
           echo == DIVERT; dpkg-divert --add --rename --divert /usr/share/pipewire/iriunaudio.conf.desligado $P; roda
           echo == MODULO LIGADO SEM A PASTA DE X; ls -ld /usr/share/pipewire
